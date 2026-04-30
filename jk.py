@@ -518,11 +518,11 @@ def get_live_duration():
 # Flask应用实例
 app = Flask(__name__)
 
-# 静态文件哈希缓存 - 启动时预计算，永久缓存
+# 静态文件哈希缓存 - 存储格式: {路径: (修改时间, 哈希值)}
 _static_file_hashes = {}
 
 def _precompute_static_hashes():
-    """应用启动时预计算所有静态文件哈希（永久缓存）"""
+    """应用启动时预计算所有静态文件哈希（支持文件变更检测）"""
     import glob
     global _static_file_hashes
     static_dir = app.static_folder
@@ -536,27 +536,43 @@ def _precompute_static_hashes():
             if os.path.isfile(filepath):
                 rel_path = os.path.relpath(filepath, static_dir)
                 try:
-                    _static_file_hashes[rel_path] = generate_file_hash(filepath)
+                    mtime = os.path.getmtime(filepath)
+                    file_hash = generate_file_hash(filepath)
+                    _static_file_hashes[rel_path] = (mtime, file_hash)
                     count += 1
                 except Exception:
                     pass
     logging.info(f"静态文件哈希预计算完成: {count} 个文件")
 
 def get_static_file_hash(filename):
-    """获取静态文件的哈希值（永久缓存）"""
-    if filename in _static_file_hashes:
-        return _static_file_hashes[filename]
-    
-    # 首次访问时计算并缓存
+    """获取静态文件的哈希值（支持文件变更检测）"""
+    global _static_file_hashes
     filepath = os.path.join(app.static_folder, filename)
+    
     try:
-        if os.path.exists(filepath):
-            file_hash = generate_file_hash(filepath)
-            _static_file_hashes[filename] = file_hash
-            return file_hash
+        if not os.path.exists(filepath):
+            return ''
+        
+        current_mtime = os.path.getmtime(filepath)
+        
+        # 检查缓存是否存在且有效
+        if filename in _static_file_hashes:
+            cached_mtime, cached_hash = _static_file_hashes[filename]
+            # 如果文件修改时间没有变化，直接返回缓存的哈希
+            if abs(current_mtime - cached_mtime) < 0.001:  # 浮点比较容差
+                return cached_hash
+        
+        # 文件已修改或无缓存，重新计算哈希
+        file_hash = generate_file_hash(filepath)
+        _static_file_hashes[filename] = (current_mtime, file_hash)
+        
+        # 记录日志以便调试
+        logging.debug(f"[Static Hash] 文件已更新，重新计算哈希: {filename}")
+        
+        return file_hash
     except Exception as e:
         logging.warning(f"获取文件哈希失败 {filename}: {e}")
-    return ''
+        return ''
 
 @app.template_filter('static_hashed')
 def static_hashed_filter(filename):
