@@ -1438,10 +1438,13 @@
 /* ==================== 独立在线聊天室样式 ==================== */
 .live-chat-container {
     position: fixed;
-    bottom: 250px;
+    bottom: 80px;
     left: 20px;
-    z-index: 1000;
+    z-index: 9999 !important;
     font-family: var(--font-base);
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
 }
 
 /* 聊天室切换按钮 */
@@ -1450,14 +1453,16 @@
     height: 52px;
     background: linear-gradient(135deg, #11998e 0%, #38ef7d 100%);
     border-radius: 50%;
-    display: flex;
+    display: flex !important;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    box-shadow: 0 4px 15px rgba(17, 153, 142, 0.4);
+    box-shadow: 0 4px 15px rgba(17, 153, 142, 0.5);
     transition: all var(--transition-normal);
     color: white;
     position: relative;
+    border: 3px solid white;
+    z-index: 9999 !important;
 }
 
 .live-chat-toggle:hover {
@@ -1790,8 +1795,9 @@
 /* 移动端优化 */
 @media (max-width: 768px) {
     .live-chat-container {
-        bottom: 180px;
+        bottom: 80px;
         left: 10px;
+        z-index: 9999;
     }
 
     .live-chat-main {
