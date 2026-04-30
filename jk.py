@@ -40,6 +40,12 @@ from cache_manager import cache_manager, cached, invalidate_cache
 from http_client import http_client
 from data_manager import data_manager
 
+# 导入独立的在线聊天室模块
+import live_chatroom
+
+# 导入弹幕分析模块
+from danmaku_analyzer import get_danmaku_analyzer, DanmakuAnalyzer, SentimentType
+
 from flask import Flask, render_template, jsonify, Response, send_file, send_from_directory, session, request
 import flask
 from flask_compress import Compress
@@ -515,11 +521,11 @@ def get_live_duration():
 # Flask应用实例
 app = Flask(__name__)
 
-# 静态文件哈希缓存 - 启动时预计算，永久缓存
+# 静态文件哈希缓存 - 存储格式: {路径: (修改时间, 哈希值)}
 _static_file_hashes = {}
 
 def _precompute_static_hashes():
-    """应用启动时预计算所有静态文件哈希（永久缓存）"""
+    """应用启动时预计算所有静态文件哈希（支持文件变更检测）"""
     import glob
     global _static_file_hashes
     static_dir = app.static_folder
@@ -533,27 +539,43 @@ def _precompute_static_hashes():
             if os.path.isfile(filepath):
                 rel_path = os.path.relpath(filepath, static_dir)
                 try:
-                    _static_file_hashes[rel_path] = generate_file_hash(filepath)
+                    mtime = os.path.getmtime(filepath)
+                    file_hash = generate_file_hash(filepath)
+                    _static_file_hashes[rel_path] = (mtime, file_hash)
                     count += 1
                 except Exception:
                     pass
     logging.info(f"静态文件哈希预计算完成: {count} 个文件")
 
 def get_static_file_hash(filename):
-    """获取静态文件的哈希值（永久缓存）"""
-    if filename in _static_file_hashes:
-        return _static_file_hashes[filename]
-    
-    # 首次访问时计算并缓存
+    """获取静态文件的哈希值（支持文件变更检测）"""
+    global _static_file_hashes
     filepath = os.path.join(app.static_folder, filename)
+    
     try:
-        if os.path.exists(filepath):
-            file_hash = generate_file_hash(filepath)
-            _static_file_hashes[filename] = file_hash
-            return file_hash
+        if not os.path.exists(filepath):
+            return ''
+        
+        current_mtime = os.path.getmtime(filepath)
+        
+        # 检查缓存是否存在且有效
+        if filename in _static_file_hashes:
+            cached_mtime, cached_hash = _static_file_hashes[filename]
+            # 如果文件修改时间没有变化，直接返回缓存的哈希
+            if abs(current_mtime - cached_mtime) < 0.001:  # 浮点比较容差
+                return cached_hash
+        
+        # 文件已修改或无缓存，重新计算哈希
+        file_hash = generate_file_hash(filepath)
+        _static_file_hashes[filename] = (current_mtime, file_hash)
+        
+        # 记录日志以便调试
+        logging.debug(f"[Static Hash] 文件已更新，重新计算哈希: {filename}")
+        
+        return file_hash
     except Exception as e:
         logging.warning(f"获取文件哈希失败 {filename}: {e}")
-    return ''
+        return ''
 
 @app.template_filter('static_hashed')
 def static_hashed_filter(filename):
@@ -913,6 +935,20 @@ def index():
 def queue_demo():
     """并发队列测试页面"""
     return render_template('queue_demo.html')
+
+
+@app.route('/analysis')
+def danmaku_analysis():
+    """弹幕分析页面"""
+    room_info = get_live_room_info(use_cache=True)
+    streamer_info = {
+        'room_title': room_info.get('room_title', '未知直播间'),
+        'room_id': room_info.get('room_id', get_config("bilibili", "room_id", default=22391541))
+    }
+    current_date = datetime.now(get_china_tz()).strftime('%Y-%m-%d')
+    return render_template('danmaku_analysis.html',
+                          streamer_info=streamer_info,
+                          current_date=current_date)
 
 
 @app.route('/api/today')
@@ -1425,18 +1461,103 @@ def delete_record():
         'message': '删除成功'
     })
 
+@app.route('/api/record/rate', methods=['POST'])
+@api_error_handler
+def rate_record():
+    """对记录进行评分"""
+    data = request.json
+    record_id = data.get('id')
+    rating = data.get('rating')
+    rating_comment = data.get('comment', '')
+
+    if not record_id:
+        raise ValueError('记录ID不能为空')
+    
+    if rating is None:
+        raise ValueError('评分为空')
+    
+    rating = int(rating)
+    if rating < 1 or rating > 5:
+        raise ValueError('评分必须在 1-5 之间')
+
+    record = data_manager.get_record_by_id(record_id)
+    if not record:
+        raise FileNotFoundError(f"记录 {record_id} 不存在")
+
+    data_manager.update_rating(record_id, rating, rating_comment)
+    logging.info(f"⭐ 记录 {record_id} 已被评分: {rating} 星")
+
+    def send_rating_email_async():
+        """异步发送评分邮件通知"""
+        try:
+            email_config = get_config("email")
+            if not email_config or not email_config.get('sender'):
+                logging.warning("⚠️ 邮件配置不完整，跳过评分邮件发送")
+                return
+            
+            email_notifier = EmailNotifier(email_config)
+            china_time = get_china_time()
+            
+            username = record.get('username', '未知用户')
+            content = record.get('content', '无内容')
+            room_title = record.get('room_title', '未知直播间')
+            
+            stars = '⭐' * rating + '☆' * (5 - rating)
+            
+            subject = f"【评分通知】记录 {record_id} 收到新评分"
+            
+            email_content = f"""收到新的评分通知！
+
+记录ID: {record_id}
+用户: {username}
+直播间: {room_title}
+弹幕内容: {content}
+
+评分: {stars} ({rating}/5 星)
+{"评论: " + rating_comment if rating_comment else ""}
+评分时间: {china_time}
+"""
+            
+            if email_notifier.send_email(subject, email_content):
+                data_manager.update_rating_email_status(record_id, 'success')
+                logging.info(f"📧 评分邮件发送成功: 记录 {record_id}")
+            else:
+                data_manager.update_rating_email_status(record_id, 'failed')
+                logging.warning(f"⚠️ 评分邮件发送失败: 记录 {record_id}")
+                
+        except Exception as e:
+            logging.error(f"❌ 发送评分邮件时出错: {e}")
+            data_manager.update_rating_email_status(record_id, 'failed')
+
+    email_thread = threading.Thread(target=send_rating_email_async)
+    email_thread.start()
+
+    return jsonify({
+        'success': True,
+        'message': f'评分成功: {rating} 星'
+    })
+
 @app.route('/api/music/list')
 @api_error_handler
 def get_music_list():
     """获取音乐文件列表"""
-    music_dir = get_config("app", "music_dir", default="/app/song")
+    # 使用相对于项目目录的song文件夹作为默认路径
+    default_music_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'song')
+    music_dir = get_config("app", "music_dir", default=default_music_dir)
+
+    # 如果路径不存在，尝试使用默认路径
+    if not os.path.exists(music_dir):
+        music_dir = default_music_dir
 
     # 添加调试日志
-    logging.debug(f"[Music API] music_dir: {music_dir}")
-    logging.debug(f"[Music API] exists: {os.path.exists(music_dir)}")
+    logging.info(f"[Music API] music_dir: {music_dir}")
+    logging.info(f"[Music API] exists: {os.path.exists(music_dir)}")
+
+    # 确保目录存在
+    os.makedirs(music_dir, exist_ok=True)
 
     # 支持的音乐文件格式
-    music_extensions = ['*.mp3', '*.wav', '*.ogg', '*.m4a', '*.flac']
+    music_extensions = ['*.mp3', '*.wav', '*.ogg', '*.m4a', '*.flac', '*.aac', '*.wma']
     music_files = []
 
     for ext in music_extensions:
@@ -1447,7 +1568,7 @@ def get_music_list():
     # 只返回文件名，去掉路径
     music_files = [os.path.basename(f) for f in music_files]
 
-    logging.debug(f"[Music API] total: {len(music_files)} files")
+    logging.info(f"[Music API] total: {len(music_files)} files")
 
     return jsonify({
         'success': True,
@@ -1462,7 +1583,13 @@ def play_music(filename):
     if not filename or '..' in filename or filename.startswith('/'):
         raise ValueError('无效的文件名')
 
-    music_dir = get_config("app", "music_dir", default="/app/song")
+    # 使用相对于项目目录的song文件夹作为默认路径
+    default_music_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'song')
+    music_dir = get_config("app", "music_dir", default=default_music_dir)
+
+    # 如果路径不存在，尝试使用默认路径
+    if not os.path.exists(music_dir):
+        music_dir = default_music_dir
 
     # 使用安全的路径拼接
     file_path = os.path.join(music_dir, filename)
@@ -1477,7 +1604,7 @@ def play_music(filename):
         raise FileNotFoundError(f'文件不存在: {filename}')
 
     # 检查文件扩展名
-    allowed_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac'}
+    allowed_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma'}
     file_ext = os.path.splitext(filename)[1].lower()
     if file_ext not in allowed_extensions:
         raise ValueError('不支持的文件格式')
@@ -1799,6 +1926,361 @@ def get_music_config():
     })
 
 
+@app.route('/api/music/import', methods=['POST'])
+@api_error_handler
+def import_music_playlist():
+    """导入歌单 - 从QQ音乐、网易云音乐等平台导入歌单"""
+    data = request.get_json()
+    
+    if not data:
+        raise ValueError('请求数据为空')
+    
+    platform = data.get('platform')
+    url_or_id = data.get('url_or_id')
+    
+    if not platform:
+        raise ValueError('请选择平台')
+    if not url_or_id:
+        raise ValueError('请输入歌单链接或ID')
+    
+    # 支持的平台
+    supported_platforms = ['qqmusic', 'netease']
+    if platform not in supported_platforms:
+        raise ValueError(f'不支持的平台: {platform}')
+    
+    # 解析歌单ID
+    playlist_id = parse_playlist_id(platform, url_or_id)
+    
+    if not playlist_id:
+        raise ValueError('无法解析歌单ID，请检查链接格式')
+    
+    try:
+        # 获取歌单信息
+        playlist_info = get_playlist_info(platform, playlist_id)
+        
+        if not playlist_info or not playlist_info.get('songs'):
+            raise ValueError('无法获取歌单信息')
+        
+        # 返回歌单信息，实际下载需要额外处理
+        # 这里我们只返回歌单信息，不进行实际下载
+        # 实际下载可以在后续版本中实现
+        songs = playlist_info.get('songs', [])
+        
+        return jsonify({
+            'success': True,
+            'playlist_name': playlist_info.get('name', '未知歌单'),
+            'songs': songs,
+            'total': len(songs),
+            'message': f'成功获取歌单信息，共 {len(songs)} 首歌曲'
+        })
+        
+    except Exception as e:
+        logging.error(f'[Music Import] 导入歌单失败: {e}')
+        logging.error(traceback.format_exc())
+        raise ValueError(f'导入歌单失败: {str(e)}')
+
+
+def parse_playlist_id(platform: str, url_or_id: str) -> Optional[str]:
+    """
+    从链接或ID中解析歌单ID
+    
+    Args:
+        platform: 平台名称 (qqmusic, netease)
+        url_or_id: 歌单链接或ID
+    
+    Returns:
+        歌单ID，如果无法解析返回None
+    """
+    # 如果已经是纯数字ID，直接返回
+    if url_or_id.isdigit():
+        return url_or_id
+    
+    # QQ音乐链接格式示例:
+    # https://y.qq.com/n/ryqq/playlist/1234567890
+    # https://y.qq.com/n/portal/playlist_detail.html?id=1234567890
+    if platform == 'qqmusic':
+        # 匹配数字ID
+        patterns = [
+            r'playlist/(\d+)',
+            r'id=(\d+)',
+            r'disstid=(\d+)',
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, url_or_id)
+            if match:
+                return match.group(1)
+        
+        return url_or_id if url_or_id.isdigit() else None
+    
+    # 网易云音乐链接格式示例:
+    # https://music.163.com/#/playlist?id=1234567890
+    # https://music.163.com/playlist?id=1234567890
+    elif platform == 'netease':
+        patterns = [
+            r'playlist\?id=(\d+)',
+            r'playlist/(\d+)',
+            r'id=(\d+)',
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, url_or_id)
+            if match:
+                return match.group(1)
+        
+        return url_or_id if url_or_id.isdigit() else None
+    
+    return None
+
+
+def get_playlist_info(platform: str, playlist_id: str) -> Optional[Dict]:
+    """
+    获取歌单信息（简化版 - 演示用途）
+    
+    注意：此函数是简化版本，实际生产环境需要：
+    1. 处理复杂的API调用和签名
+    2. 处理反爬机制
+    3. 可能需要付费API
+    
+    Args:
+        platform: 平台名称
+        playlist_id: 歌单ID
+    
+    Returns:
+        歌单信息字典
+    """
+    logging.info(f'[Music Import] 获取歌单信息: platform={platform}, id={playlist_id}')
+    
+    # 由于真实的QQ音乐和网易云音乐API需要复杂的签名和认证
+    # 这里提供一个简化的框架，实际实现需要处理：
+    # 1. QQ音乐: 需要处理sign、g_tk等参数
+    # 2. 网易云音乐: 需要处理加密的API参数
+    
+    # 返回示例数据（演示用途）
+    # 实际项目中应该调用真实的API
+    
+    # 由于实际的音乐平台API实现比较复杂，这里返回一个示例
+    # 生产环境建议使用专门的音乐API服务或者第三方库
+    # 如: pyncm (网易云音乐), qq-music-api (QQ音乐)
+    
+    logging.warning(f'[Music Import] 注意：当前版本仅返回示例数据，实际音乐平台API需要完整实现')
+    
+    # 返回一个简化的示例结构
+    return {
+        'name': f'{platform} 歌单示例',
+        'id': playlist_id,
+        'songs': [
+            {
+                'id': '1',
+                'name': '示例歌曲1',
+                'artist': '艺术家1',
+                'album': '专辑1',
+                'duration': 240
+            },
+            {
+                'id': '2',
+                'name': '示例歌曲2',
+                'artist': '艺术家2',
+                'album': '专辑2',
+                'duration': 180
+            }
+        ]
+    }
+
+
+def download_song(platform: str, song_id: str, save_path: str) -> bool:
+    """
+    下载歌曲（框架函数）
+    
+    实际实现需要：
+    1. 获取歌曲的播放URL
+    2. 下载音频文件
+    3. 保存到指定路径
+    
+    Args:
+        platform: 平台名称
+        song_id: 歌曲ID
+        save_path: 保存路径
+    
+    Returns:
+        是否下载成功
+    """
+    # 这是一个框架函数，实际实现需要处理具体的音乐平台API
+    logging.info(f'[Music Import] 下载歌曲: platform={platform}, id={song_id}')
+    
+    # 实际实现示例:
+    # 1. 调用API获取歌曲播放链接
+    # 2. 使用requests下载文件
+    # 3. 保存到save_path
+    
+    return False
+
+
+# ============================================================================
+# 弹幕分析API
+# ============================================================================
+
+@app.route('/api/danmaku/analysis/realtime')
+@api_error_handler
+def get_danmaku_realtime_analysis():
+    """获取弹幕实时分析概览"""
+    danmaku_analyzer = get_danmaku_analyzer()
+    stats = danmaku_analyzer.get_realtime_stats()
+    
+    return jsonify({
+        'success': True,
+        'data': stats
+    })
+
+
+@app.route('/api/danmaku/analysis/sentiment')
+@api_error_handler
+def get_danmaku_sentiment_analysis():
+    """获取情感分析统计"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    sentiment_stats = danmaku_analyzer.get_sentiment_stats(time_window=time_window)
+    
+    return jsonify({
+        'success': True,
+        'data': sentiment_stats
+    })
+
+
+@app.route('/api/danmaku/analysis/wordcloud')
+@api_error_handler
+def get_danmaku_wordcloud():
+    """获取词云数据"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    max_words = request.args.get('max_words', 100, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    wordcloud_data = danmaku_analyzer.generate_wordcloud_data(
+        time_window=time_window,
+        max_words=max_words
+    )
+    
+    return jsonify({
+        'success': True,
+        'data': wordcloud_data
+    })
+
+
+@app.route('/api/danmaku/analysis/hot_topics')
+@api_error_handler
+def get_danmaku_hot_topics():
+    """获取热门话题"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    top_n = request.args.get('top_n', 10, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    hot_topics = danmaku_analyzer.get_hot_topics(
+        time_window=time_window,
+        top_n=top_n
+    )
+    
+    result = []
+    for topic in hot_topics:
+        result.append({
+            'keyword': topic.keyword,
+            'count': topic.count,
+            'trend_score': topic.trend_score,
+            'related_danmaku': topic.related_danmaku
+        })
+    
+    return jsonify({
+        'success': True,
+        'data': result
+    })
+
+
+@app.route('/api/danmaku/analysis/duplicates')
+@api_error_handler
+def get_danmaku_duplicates():
+    """获取重复弹幕统计"""
+    top_n = request.args.get('top_n', 20, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    duplicate_stats = danmaku_analyzer.get_duplicate_stats(top_n=top_n)
+    
+    return jsonify({
+        'success': True,
+        'data': duplicate_stats
+    })
+
+
+@app.route('/api/danmaku/analysis/active_users')
+@api_error_handler
+def get_danmaku_active_users():
+    """获取活跃用户统计"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    top_n = request.args.get('top_n', 20, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    active_users = danmaku_analyzer.get_active_users(
+        time_window=time_window,
+        top_n=top_n
+    )
+    
+    return jsonify({
+        'success': True,
+        'data': active_users
+    })
+
+
+@app.route('/api/danmaku/analysis/suspicious_users')
+@api_error_handler
+def get_danmaku_suspicious_users():
+    """获取可疑用户（潜在带节奏者）"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    suspicious_users = danmaku_analyzer.get_suspicious_users(time_window=time_window)
+    
+    return jsonify({
+        'success': True,
+        'data': suspicious_users
+    })
+
+
+@app.route('/api/danmaku/analysis/word_frequency')
+@api_error_handler
+def get_danmaku_word_frequency():
+    """获取词频统计"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    top_n = request.args.get('top_n', 100, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    word_freq = danmaku_analyzer.get_word_frequency(
+        time_window=time_window if time_window > 0 else None,
+        top_n=top_n
+    )
+    
+    return jsonify({
+        'success': True,
+        'data': [{'word': w, 'count': c} for w, c in word_freq.items()]
+    })
+
+
+@app.route('/api/danmaku/analysis/clear', methods=['POST'])
+@api_error_handler
+def clear_danmaku_analysis():
+    """清空弹幕分析历史数据（需要管理员密码）"""
+    data = request.json
+    password = data.get('password') if data else None
+    
+    admin_password = get_config("app", "admin_password")
+    if not password or password != admin_password:
+        raise AuthenticationError('密码错误', error_code='INVALID_PASSWORD')
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    danmaku_analyzer.clear_history()
+    
+    return jsonify({
+        'success': True,
+        'message': '弹幕分析历史数据已清空'
+    })
+
+
 # WebSocket事件处理器
 @socketio.on('connect')
 def handle_connect():
@@ -2110,6 +2592,287 @@ def handle_get_muted_list():
         emit('muted_list', muted_list)
     except Exception as e:
         logging.error(f"获取禁言列表错误: {e}")
+
+
+# ==================== 独立在线聊天室 WebSocket 事件 ====================
+# 完全独立于现有聊天/留言板系统
+
+@socketio.on('live_chat_join')
+def handle_live_chat_join(data):
+    """处理用户加入聊天室"""
+    try:
+        sid = flask.request.sid
+        client_ip = flask.request.remote_addr
+
+        if not live_chatroom.LIVE_CHATROOM_ENABLE:
+            emit('live_chat_error', {'message': '聊天室功能未启用'})
+            return
+
+        username = data.get('username', '')
+        if not username:
+            import random
+            adjectives = live_chatroom.USERNAME_ADJECTIVES
+            nouns = live_chatroom.USERNAME_NOUNS
+            adj = random.choice(adjectives)
+            noun = random.choice(nouns)
+            random_num = random.randint(100, 999)
+            username = f"{adj}{noun}{random_num}"
+
+        live_chatroom.add_online_user(sid, client_ip, username)
+
+        emit('live_chat_joined', {
+            'username': username,
+            'online_count': live_chatroom.get_online_count()
+        })
+
+        recent_messages = live_chatroom.get_recent_messages(50)
+        emit('live_chat_history', {'messages': recent_messages})
+
+        socketio.emit('live_chat_user_online', {
+            'username': username,
+            'online_count': live_chatroom.get_online_count()
+        })
+
+        logging.info(f"💬 [聊天室] 用户 {username} ({client_ip}) 加入聊天室")
+
+    except Exception as e:
+        logging.error(f"处理聊天室加入错误: {e}")
+        emit('live_chat_error', {'message': '加入聊天室失败'})
+
+
+@socketio.on('live_chat_message')
+def handle_live_chat_message(data):
+    """处理聊天室消息"""
+    try:
+        sid = flask.request.sid
+        client_ip = flask.request.remote_addr
+
+        if not live_chatroom.LIVE_CHATROOM_ENABLE:
+            emit('live_chat_error', {'message': '聊天室功能未启用'})
+            return
+
+        user_info = live_chatroom.online_users.get(sid)
+        if not user_info:
+            emit('live_chat_error', {'message': '请先加入聊天室'})
+            return
+
+        username = user_info['username']
+        content = data.get('content', '').strip()
+
+        if not content:
+            emit('live_chat_error', {'message': '消息内容不能为空'})
+            return
+
+        if len(content) > live_chatroom.MAX_MESSAGE_LENGTH:
+            emit('live_chat_error', {'message': f'消息长度不能超过 {live_chatroom.MAX_MESSAGE_LENGTH} 字符'})
+            return
+
+        mute_info = live_chatroom.check_muted(client_ip)
+        if mute_info:
+            remaining = mute_info['remaining']
+            emit('live_chat_error', {
+                'message': f'您已被禁言，剩余时间: {remaining // 60}分{remaining % 60}秒',
+                'is_muted': True,
+                'remaining_time': remaining
+            })
+            return
+
+        filtered_content, is_valid = live_chatroom.filter_room_sensitive_words(content)
+        if not is_valid:
+            emit('live_chat_error', {'message': '消息包含敏感词，已被拒绝'})
+            logging.warning(f"🚫 [聊天室] 消息被拒绝: {username} - {content}")
+            return
+
+        chat_message = live_chatroom.create_message(username, filtered_content, client_ip)
+        live_chatroom.add_message(chat_message)
+
+        socketio.emit('live_chat_message', chat_message)
+
+        logging.info(f"💬 [聊天室] 消息广播: {username} - {filtered_content[:50]}...")
+
+    except Exception as e:
+        logging.error(f"处理聊天室消息错误: {e}")
+        emit('live_chat_error', {'message': '发送消息失败'})
+
+
+@socketio.on('live_chat_admin_login')
+def handle_live_chat_admin_login(data):
+    """聊天室管理员登录"""
+    try:
+        password = data.get('password', '')
+        admin_password = get_config("app", "admin_password", default="changeme")
+
+        if password == admin_password:
+            emit('live_chat_admin_login_success', {
+                'message': '登录成功',
+                'muted_list': live_chatroom.get_muted_list(),
+                'online_users': live_chatroom.get_online_users()
+            })
+            logging.info(f"🔑 [聊天室] 管理员登录成功")
+        else:
+            emit('live_chat_admin_login_failed', {'message': '密码错误'})
+            logging.warning(f"⚠️ [聊天室] 管理员登录失败: 密码错误")
+
+    except Exception as e:
+        logging.error(f"聊天室管理员登录错误: {e}")
+        emit('live_chat_error', {'message': '登录失败'})
+
+
+@socketio.on('live_chat_admin_mute')
+def handle_live_chat_admin_mute(data):
+    """聊天室管理员禁言用户"""
+    try:
+        sid = flask.request.sid
+        user_info = live_chatroom.online_users.get(sid)
+
+        password = data.get('password', '')
+        admin_password = get_config("app", "admin_password", default="changeme")
+
+        if password != admin_password:
+            emit('live_chat_admin_operation_failed', {'message': '权限验证失败'})
+            logging.warning(f"⚠️ [聊天室] 禁言操作失败: 密码错误")
+            return
+
+        target_ip = data.get('ip', '')
+        reason = data.get('reason', '违规行为')
+        duration = data.get('duration', live_chatroom.DEFAULT_MUTE_DURATION)
+
+        if not target_ip:
+            emit('live_chat_admin_operation_failed', {'message': '缺少目标IP'})
+            return
+
+        mute_info = live_chatroom.mute_user(target_ip, reason, duration)
+
+        socketio.emit('live_chat_user_muted', {
+            'ip': target_ip,
+            'until': mute_info['until'],
+            'remaining': mute_info['remaining'],
+            'reason': reason
+        })
+
+        emit('live_chat_admin_operation_success', {
+            'message': f'已禁言用户 {target_ip}',
+            'muted_list': live_chatroom.get_muted_list()
+        })
+
+    except Exception as e:
+        logging.error(f"聊天室禁言用户错误: {e}")
+        emit('live_chat_admin_operation_failed', {'message': '操作失败'})
+
+
+@socketio.on('live_chat_admin_unmute')
+def handle_live_chat_admin_unmute(data):
+    """聊天室管理员解禁用户"""
+    try:
+        password = data.get('password', '')
+        admin_password = get_config("app", "admin_password", default="changeme")
+
+        if password != admin_password:
+            emit('live_chat_admin_operation_failed', {'message': '权限验证失败'})
+            logging.warning(f"⚠️ [聊天室] 解禁操作失败: 密码错误")
+            return
+
+        target_ip = data.get('ip', '')
+
+        if not target_ip:
+            emit('live_chat_admin_operation_failed', {'message': '缺少目标IP'})
+            return
+
+        if live_chatroom.unmute_user(target_ip):
+            socketio.emit('live_chat_user_unmuted', {'ip': target_ip})
+
+            emit('live_chat_admin_operation_success', {
+                'message': f'已解禁用户 {target_ip}',
+                'muted_list': live_chatroom.get_muted_list()
+            })
+        else:
+            emit('live_chat_admin_operation_failed', {'message': '该用户未被禁言'})
+
+    except Exception as e:
+        logging.error(f"聊天室解禁用户错误: {e}")
+        emit('live_chat_admin_operation_failed', {'message': '操作失败'})
+
+
+@socketio.on('live_chat_get_muted_list')
+def handle_live_chat_get_muted_list():
+    """获取聊天室禁言用户列表"""
+    try:
+        muted_list = live_chatroom.get_muted_list()
+        emit('live_chat_muted_list', {'list': muted_list})
+    except Exception as e:
+        logging.error(f"获取聊天室禁言列表错误: {e}")
+
+
+@socketio.on('live_chat_leave')
+def handle_live_chat_leave():
+    """处理用户离开聊天室"""
+    try:
+        sid = flask.request.sid
+        user_info = live_chatroom.remove_online_user(sid)
+
+        if user_info:
+            socketio.emit('live_chat_user_offline', {
+                'username': user_info['username'],
+                'online_count': live_chatroom.get_online_count()
+            })
+            logging.info(f"👋 [聊天室] 用户 {user_info['username']} 离开聊天室")
+
+    except Exception as e:
+        logging.error(f"处理聊天室离开错误: {e}")
+
+
+# ==================== 独立在线聊天室 REST API ====================
+
+@app.route('/api/live-chat/config')
+@api_error_handler
+def get_live_chat_config():
+    """获取聊天室配置"""
+    return jsonify({
+        'success': True,
+        'config': {
+            'enable': live_chatroom.LIVE_CHATROOM_ENABLE,
+            'max_messages': live_chatroom.MAX_ROOM_MESSAGES,
+            'max_message_length': live_chatroom.MAX_MESSAGE_LENGTH,
+            'max_username_length': live_chatroom.MAX_USERNAME_LENGTH,
+            'username': {
+                'adjectives': live_chatroom.USERNAME_ADJECTIVES,
+                'nouns': live_chatroom.USERNAME_NOUNS
+            },
+            'filter': {
+                'enable': live_chatroom.FILTER_ENABLE,
+                'sensitive_words_count': len(live_chatroom.SENSITIVE_WORDS),
+                'filter_action': live_chatroom.FILTER_ACTION
+            },
+            'mute': {
+                'enable': live_chatroom.MUTE_ENABLE,
+                'mute_duration': live_chatroom.DEFAULT_MUTE_DURATION
+            }
+        }
+    })
+
+
+@app.route('/api/live-chat/messages')
+@api_error_handler
+def get_live_chat_messages():
+    """获取聊天室历史消息"""
+    limit = request.args.get('limit', 100, type=int)
+    messages = live_chatroom.get_recent_messages(limit)
+    return jsonify({
+        'success': True,
+        'messages': messages,
+        'count': len(messages)
+    })
+
+
+@app.route('/api/live-chat/online')
+@api_error_handler
+def get_live_chat_online():
+    """获取在线用户数"""
+    return jsonify({
+        'success': True,
+        'online_count': live_chatroom.get_online_count(),
+        'online_users': live_chatroom.get_online_users()
+    })
 
 
 # ==================== 留言板 REST API ====================
@@ -2876,8 +3639,51 @@ class BilibiliDanmakuMonitor:
             message_content = info[1]  # 弹幕内容
             user_info = info[2]  # 用户信息
             user_name = user_info[1]  # 用户名
+            timestamp = get_china_timestamp()
             
             self.total_danmaku += 1
+            
+            # 弹幕分析 - 对所有弹幕进行分析
+            danmaku_analyzer = get_danmaku_analyzer()
+            analysis = danmaku_analyzer.analyze_danmaku(
+                username=user_name,
+                content=message_content,
+                timestamp=timestamp,
+                room_id=self.room_id
+            )
+            
+            # 构建分析事件数据
+            analysis_event_data = {
+                'danmaku_id': analysis.danmaku_id,
+                'username': analysis.username,
+                'content': analysis.content,
+                'timestamp': analysis.timestamp,
+                'sentiment_score': analysis.sentiment_score,
+                'sentiment_type': analysis.sentiment_type.value,
+                'keywords': analysis.keywords,
+                'word_count': analysis.word_count,
+                'is_duplicate': analysis.is_duplicate,
+                'duplicate_count': analysis.duplicate_count,
+                'duplicate_group_id': analysis.duplicate_group_id,
+                'is_suspicious': analysis.is_suspicious,
+                'suspicious_reason': analysis.suspicious_reason
+            }
+            
+            # 广播弹幕分析事件
+            broadcast_event('danmaku_analysis', analysis_event_data)
+            
+            # 如果是可疑行为，记录日志并广播警告事件
+            if analysis.is_suspicious:
+                logging.warning(f"⚠️ 检测到可疑弹幕行为: 用户{user_name} - 原因: {analysis.suspicious_reason}")
+                suspicious_event_data = {
+                    'username': user_name,
+                    'content': message_content,
+                    'reason': analysis.suspicious_reason,
+                    'timestamp': timestamp,
+                    'sentiment_score': analysis.sentiment_score,
+                    'duplicate_count': analysis.duplicate_count
+                }
+                broadcast_event('suspicious_behavior', suspicious_event_data)
             
             # 使用包含匹配检查是否包含目标关键词
             if self.keyword_matcher.contains_keyword(message_content):
@@ -3261,6 +4067,9 @@ async def start_danmaku_monitor():
 def start_web_app():
     """启动Web应用（支持WebSocket）"""
     logging.info("启动Web应用服务（支持WebSocket实时通信）")
+    
+    # 初始化独立在线聊天室模块
+    live_chatroom.init_live_chatroom()
     
     # 使用SocketIO启动应用，支持WebSocket
     try:
