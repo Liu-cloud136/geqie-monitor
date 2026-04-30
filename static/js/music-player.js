@@ -69,9 +69,9 @@
 
         cacheDomElements();  // 缓存 DOM 元素
         setupEventListeners();
-
-        // 延迟加载音乐列表 - 只在需要播放时才加载
-        // 提升页面初始加载速度
+        
+        // 页面加载后自动加载音乐列表（异步，不阻塞页面）
+        loadMusicList();
     }
 
     /**
@@ -388,14 +388,17 @@
     /**
      * 切换播放列表面板显示
      */
-    function togglePlaylistPanel() {
+    async function togglePlaylistPanel() {
         if (!domCache.playlistPanel) return;
         
         isPlaylistPanelVisible = !isPlaylistPanelVisible;
         domCache.playlistPanel.style.display = isPlaylistPanelVisible ? 'block' : 'none';
         
         if (isPlaylistPanelVisible) {
-            ensureMusicListLoaded();
+            await ensureMusicListLoaded();
+            // 确保加载完成后更新显示
+            updatePlaylistDisplay();
+            updateFavoriteListDisplay();
         }
     }
 
@@ -481,7 +484,7 @@
             updatePlayerState();
             // 显示进度条
             if (domCache.progressBar) {
-                domCache.progressBar.classList.remove('d-none');
+                domCache.progressBar.style.display = 'block';
             }
             // 预加载后续曲目
             preloadMultipleTracks();
@@ -574,7 +577,7 @@
             updatePlayerState();
             // 显示进度条
             if (domCache.progressBar) {
-                domCache.progressBar.classList.remove('d-none');
+                domCache.progressBar.style.display = 'block';
             }
         }).catch(error => {
             // 播放失败时更新状态

@@ -569,30 +569,29 @@
     transform: translateY(-5px);
 }
 
-/* 音乐播放器容器 */
+/* 音乐播放器容器 - 调整高度以适应新功能 */
 .music-player-container {
     position: fixed;
     right: 20px;
     bottom: 20px;
-    width: 320px;
-    height: 80px;
+    width: 360px;
+    min-height: 90px;
     z-index: 1000;
     cursor: grab;
     border-radius: 12px;
-    overflow: hidden;
+    overflow: visible;
     box-shadow: 0 6px 25px rgba(0, 0, 0, 0.15);
+    background: transparent;
 }
 
 .music-player-header-styled {
     background: linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%);
     color: white;
-    padding: 0.75rem 1rem;
+    padding: 10px 12px;
     border-radius: 12px;
     cursor: grab;
-    height: 100%;
     display: flex;
     flex-direction: column;
-    justify-content: center;
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.1);
 }
 
@@ -645,14 +644,14 @@
     text-overflow: ellipsis;
 }
 
-/* 音乐播放器按钮 */
+/* 音乐播放器按钮 - 调整大小以适应更多按钮 */
 .music-player-btn-light {
     padding: 0 !important;
-    font-size: 0.9rem !important;
-    min-width: 36px;
-    min-height: 36px;
-    width: 36px;
-    height: 36px;
+    font-size: 14px !important;
+    min-width: 30px;
+    min-height: 30px;
+    width: 30px;
+    height: 30px;
     border-radius: 6px !important;
     border: none !important;
     box-shadow: none !important;
@@ -662,6 +661,27 @@
     background: rgba(255, 255, 255, 0.25) !important;
     color: white !important;
     transition: all 0.2s ease;
+    flex-shrink: 0;
+}
+
+/* 播放按钮 - 稍大一点 */
+.music-player-btn-primary {
+    padding: 0 !important;
+    font-size: 16px !important;
+    min-width: 34px;
+    min-height: 34px;
+    width: 34px;
+    height: 34px;
+    border-radius: 6px !important;
+    border: none !important;
+    box-shadow: none !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.95) !important;
+    color: #ff6b6b !important;
+    transition: all 0.2s ease;
+    flex-shrink: 0;
 }
 
 .music-player-btn-light:hover {
@@ -2232,10 +2252,11 @@
     position: relative;
 }
 
-/* 进度条样式 */
+/* 进度条样式 - 修复类名冲突 */
 .music-player-progress-bar {
     width: 100%;
-    margin-top: 4px;
+    margin-top: 6px;
+    padding-top: 2px;
 }
 
 .music-progress-container {
@@ -2245,7 +2266,8 @@
     width: 100%;
 }
 
-.music-progress-bar {
+/* 进度条轨道 - 对应HTML中的 music-progress-track */
+.music-progress-track {
     flex: 1;
     height: 4px;
     background: rgba(255, 255, 255, 0.3);
@@ -2255,6 +2277,7 @@
     cursor: pointer;
 }
 
+/* 进度条填充 */
 .music-progress-fill {
     position: absolute;
     top: 0;
@@ -2272,6 +2295,18 @@
     white-space: nowrap;
     min-width: 60px;
     text-align: center;
+}
+
+/* 修复旧的进度条样式冲突 */
+.music-progress-container {
+    flex: 1;
+    height: auto;
+    min-width: 0;
+    background: transparent;
+    border-radius: 0;
+    overflow: visible;
+    margin: 0;
+    position: static;
 }
 
 /* 滚动条样式 */

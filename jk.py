@@ -1432,14 +1432,23 @@ def delete_record():
 @api_error_handler
 def get_music_list():
     """获取音乐文件列表"""
-    music_dir = get_config("app", "music_dir", default="/app/song")
+    # 使用相对于项目目录的song文件夹作为默认路径
+    default_music_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'song')
+    music_dir = get_config("app", "music_dir", default=default_music_dir)
+
+    # 如果路径不存在，尝试使用默认路径
+    if not os.path.exists(music_dir):
+        music_dir = default_music_dir
 
     # 添加调试日志
-    logging.debug(f"[Music API] music_dir: {music_dir}")
-    logging.debug(f"[Music API] exists: {os.path.exists(music_dir)}")
+    logging.info(f"[Music API] music_dir: {music_dir}")
+    logging.info(f"[Music API] exists: {os.path.exists(music_dir)}")
+
+    # 确保目录存在
+    os.makedirs(music_dir, exist_ok=True)
 
     # 支持的音乐文件格式
-    music_extensions = ['*.mp3', '*.wav', '*.ogg', '*.m4a', '*.flac']
+    music_extensions = ['*.mp3', '*.wav', '*.ogg', '*.m4a', '*.flac', '*.aac', '*.wma']
     music_files = []
 
     for ext in music_extensions:
@@ -1450,7 +1459,7 @@ def get_music_list():
     # 只返回文件名，去掉路径
     music_files = [os.path.basename(f) for f in music_files]
 
-    logging.debug(f"[Music API] total: {len(music_files)} files")
+    logging.info(f"[Music API] total: {len(music_files)} files")
 
     return jsonify({
         'success': True,
@@ -1465,7 +1474,13 @@ def play_music(filename):
     if not filename or '..' in filename or filename.startswith('/'):
         raise ValueError('无效的文件名')
 
-    music_dir = get_config("app", "music_dir", default="/app/song")
+    # 使用相对于项目目录的song文件夹作为默认路径
+    default_music_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'song')
+    music_dir = get_config("app", "music_dir", default=default_music_dir)
+
+    # 如果路径不存在，尝试使用默认路径
+    if not os.path.exists(music_dir):
+        music_dir = default_music_dir
 
     # 使用安全的路径拼接
     file_path = os.path.join(music_dir, filename)
@@ -1480,7 +1495,7 @@ def play_music(filename):
         raise FileNotFoundError(f'文件不存在: {filename}')
 
     # 检查文件扩展名
-    allowed_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac'}
+    allowed_extensions = {'.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac', '.wma'}
     file_ext = os.path.splitext(filename)[1].lower()
     if file_ext not in allowed_extensions:
         raise ValueError('不支持的文件格式')
