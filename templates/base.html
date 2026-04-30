@@ -41,6 +41,18 @@
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1 music-player-controls">
+                    <!-- 播放模式按钮 -->
+                    <button class="btn btn-sm btn-light music-player-btn-light music-mode-btn" id="music-mode-btn" title="播放模式">
+                        <i class="bi bi-repeat"></i>
+                    </button>
+                    <!-- 喜欢按钮 -->
+                    <button class="btn btn-sm btn-light music-player-btn-light music-like-btn" id="music-like-btn" title="添加到喜欢">
+                        <i class="bi bi-heart"></i>
+                    </button>
+                    <!-- 播放列表按钮 -->
+                    <button class="btn btn-sm btn-light music-player-btn-light music-playlist-btn" id="music-playlist-btn" title="播放列表">
+                        <i class="bi bi-list-nested"></i>
+                    </button>
                     <button class="btn btn-sm btn-light music-player-btn-light" id="music-prev-btn">
                         <i class="bi bi-skip-backward"></i>
                     </button>
@@ -56,8 +68,74 @@
                 </div>
             </div>
 
+            <!-- 第二行：进度条和时间 -->
+            <div class="music-player-progress-bar d-none" id="music-progress-bar">
+                <div class="music-progress-container">
+                    <div class="music-progress-bar" id="music-progress">
+                        <div class="music-progress-fill" id="music-progress-fill"></div>
+                    </div>
+                    <div class="music-time-info">
+                        <span id="music-current-time">0:00</span> / <span id="music-total-time">0:00</span>
+                    </div>
+                </div>
+            </div>
         </div>
 
+        <!-- 播放列表面板 -->
+        <div class="music-playlist-panel" id="music-playlist-panel" style="display: none;">
+            <!-- 播放列表标签页 -->
+            <div class="music-playlist-tabs">
+                <button class="music-playlist-tab active" data-tab="all">全部</button>
+                <button class="music-playlist-tab" data-tab="favorite">我喜欢</button>
+                <button class="music-playlist-tab" data-tab="import">导入歌单</button>
+            </div>
+
+            <!-- 全部歌曲列表 -->
+            <div class="music-playlist-content active" id="playlist-all">
+                <div class="music-playlist-header">
+                    <span>播放列表</span>
+                    <span id="music-list-count">0 首</span>
+                </div>
+                <div class="music-playlist-list" id="music-playlist">
+                    <!-- 动态生成歌曲列表 -->
+                </div>
+            </div>
+
+            <!-- 我喜欢的歌曲列表 -->
+            <div class="music-playlist-content" id="playlist-favorite">
+                <div class="music-playlist-header">
+                    <span><i class="bi bi-heart-fill me-1"></i>我喜欢</span>
+                    <span id="music-favorite-count">0 首</span>
+                </div>
+                <div class="music-playlist-list" id="music-favorite-list">
+                    <!-- 动态生成喜欢的歌曲列表 -->
+                </div>
+            </div>
+
+            <!-- 导入歌单 -->
+            <div class="music-playlist-content" id="playlist-import">
+                <div class="music-playlist-header">
+                    <span>导入歌单</span>
+                </div>
+                <div class="music-import-section">
+                    <div class="music-import-platforms">
+                        <button class="music-import-btn" data-platform="qqmusic">
+                            <i class="bi bi-music-note-beamed"></i> QQ音乐
+                        </button>
+                        <button class="music-import-btn" data-platform="netease">
+                            <i class="bi bi-cloud-music"></i> 网易云音乐
+                        </button>
+                    </div>
+                    <div class="music-import-input">
+                        <input type="text" id="music-import-url" placeholder="请输入歌单链接或ID">
+                        <button class="music-import-submit" id="music-import-submit">导入</button>
+                    </div>
+                    <div class="music-import-result" id="music-import-result" style="display: none;">
+                        <!-- 导入结果显示 -->
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- 留言板组件 -->

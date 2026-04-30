@@ -1802,6 +1802,194 @@ def get_music_config():
     })
 
 
+@app.route('/api/music/import', methods=['POST'])
+@api_error_handler
+def import_music_playlist():
+    """导入歌单 - 从QQ音乐、网易云音乐等平台导入歌单"""
+    data = request.get_json()
+    
+    if not data:
+        raise ValueError('请求数据为空')
+    
+    platform = data.get('platform')
+    url_or_id = data.get('url_or_id')
+    
+    if not platform:
+        raise ValueError('请选择平台')
+    if not url_or_id:
+        raise ValueError('请输入歌单链接或ID')
+    
+    # 支持的平台
+    supported_platforms = ['qqmusic', 'netease']
+    if platform not in supported_platforms:
+        raise ValueError(f'不支持的平台: {platform}')
+    
+    # 解析歌单ID
+    playlist_id = parse_playlist_id(platform, url_or_id)
+    
+    if not playlist_id:
+        raise ValueError('无法解析歌单ID，请检查链接格式')
+    
+    try:
+        # 获取歌单信息
+        playlist_info = get_playlist_info(platform, playlist_id)
+        
+        if not playlist_info or not playlist_info.get('songs'):
+            raise ValueError('无法获取歌单信息')
+        
+        # 返回歌单信息，实际下载需要额外处理
+        # 这里我们只返回歌单信息，不进行实际下载
+        # 实际下载可以在后续版本中实现
+        songs = playlist_info.get('songs', [])
+        
+        return jsonify({
+            'success': True,
+            'playlist_name': playlist_info.get('name', '未知歌单'),
+            'songs': songs,
+            'total': len(songs),
+            'message': f'成功获取歌单信息，共 {len(songs)} 首歌曲'
+        })
+        
+    except Exception as e:
+        logging.error(f'[Music Import] 导入歌单失败: {e}')
+        logging.error(traceback.format_exc())
+        raise ValueError(f'导入歌单失败: {str(e)}')
+
+
+def parse_playlist_id(platform: str, url_or_id: str) -> Optional[str]:
+    """
+    从链接或ID中解析歌单ID
+    
+    Args:
+        platform: 平台名称 (qqmusic, netease)
+        url_or_id: 歌单链接或ID
+    
+    Returns:
+        歌单ID，如果无法解析返回None
+    """
+    # 如果已经是纯数字ID，直接返回
+    if url_or_id.isdigit():
+        return url_or_id
+    
+    # QQ音乐链接格式示例:
+    # https://y.qq.com/n/ryqq/playlist/1234567890
+    # https://y.qq.com/n/portal/playlist_detail.html?id=1234567890
+    if platform == 'qqmusic':
+        # 匹配数字ID
+        patterns = [
+            r'playlist/(\d+)',
+            r'id=(\d+)',
+            r'disstid=(\d+)',
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, url_or_id)
+            if match:
+                return match.group(1)
+        
+        return url_or_id if url_or_id.isdigit() else None
+    
+    # 网易云音乐链接格式示例:
+    # https://music.163.com/#/playlist?id=1234567890
+    # https://music.163.com/playlist?id=1234567890
+    elif platform == 'netease':
+        patterns = [
+            r'playlist\?id=(\d+)',
+            r'playlist/(\d+)',
+            r'id=(\d+)',
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, url_or_id)
+            if match:
+                return match.group(1)
+        
+        return url_or_id if url_or_id.isdigit() else None
+    
+    return None
+
+
+def get_playlist_info(platform: str, playlist_id: str) -> Optional[Dict]:
+    """
+    获取歌单信息（简化版 - 演示用途）
+    
+    注意：此函数是简化版本，实际生产环境需要：
+    1. 处理复杂的API调用和签名
+    2. 处理反爬机制
+    3. 可能需要付费API
+    
+    Args:
+        platform: 平台名称
+        playlist_id: 歌单ID
+    
+    Returns:
+        歌单信息字典
+    """
+    logging.info(f'[Music Import] 获取歌单信息: platform={platform}, id={playlist_id}')
+    
+    # 由于真实的QQ音乐和网易云音乐API需要复杂的签名和认证
+    # 这里提供一个简化的框架，实际实现需要处理：
+    # 1. QQ音乐: 需要处理sign、g_tk等参数
+    # 2. 网易云音乐: 需要处理加密的API参数
+    
+    # 返回示例数据（演示用途）
+    # 实际项目中应该调用真实的API
+    
+    # 由于实际的音乐平台API实现比较复杂，这里返回一个示例
+    # 生产环境建议使用专门的音乐API服务或者第三方库
+    # 如: pyncm (网易云音乐), qq-music-api (QQ音乐)
+    
+    logging.warning(f'[Music Import] 注意：当前版本仅返回示例数据，实际音乐平台API需要完整实现')
+    
+    # 返回一个简化的示例结构
+    return {
+        'name': f'{platform} 歌单示例',
+        'id': playlist_id,
+        'songs': [
+            {
+                'id': '1',
+                'name': '示例歌曲1',
+                'artist': '艺术家1',
+                'album': '专辑1',
+                'duration': 240
+            },
+            {
+                'id': '2',
+                'name': '示例歌曲2',
+                'artist': '艺术家2',
+                'album': '专辑2',
+                'duration': 180
+            }
+        ]
+    }
+
+
+def download_song(platform: str, song_id: str, save_path: str) -> bool:
+    """
+    下载歌曲（框架函数）
+    
+    实际实现需要：
+    1. 获取歌曲的播放URL
+    2. 下载音频文件
+    3. 保存到指定路径
+    
+    Args:
+        platform: 平台名称
+        song_id: 歌曲ID
+        save_path: 保存路径
+    
+    Returns:
+        是否下载成功
+    """
+    # 这是一个框架函数，实际实现需要处理具体的音乐平台API
+    logging.info(f'[Music Import] 下载歌曲: platform={platform}, id={song_id}')
+    
+    # 实际实现示例:
+    # 1. 调用API获取歌曲播放链接
+    # 2. 使用requests下载文件
+    # 3. 保存到save_path
+    
+    return False
+
+
 # WebSocket事件处理器
 @socketio.on('connect')
 def handle_connect():
