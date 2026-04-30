@@ -324,6 +324,7 @@
         displayMessage: function(message, animate = false) {
             const ip = message.ip || '';
             const title = message.title || '';
+            const timestamp = message.timestamp || 0;
 
             const messageElement = document.createElement('div');
             messageElement.className = `chat-message ${message.type === 'system' ? 'system' : ''}`;
@@ -333,6 +334,7 @@
                 <div class="chat-message-info">
                     <span class="chat-message-username">${this.escapeHtml(message.username)}</span>
                     ${ip ? `<span class="chat-message-ip" data-ip="${this.escapeHtml(ip)}">${this.escapeHtml(ip)}</span>` : ''}
+                    ${timestamp ? `<span class="chat-message-time">${this.formatTime(timestamp)}</span>` : ''}
                 </div>
                 ${title ? `<div class="chat-message-title">${this.escapeHtml(title)}</div>` : ''}
                 <div class="chat-message-bubble">${this.escapeHtml(message.message)}</div>
@@ -416,14 +418,42 @@
         },
 
         /**
-         * 格式化时间
+         * 格式化时间（中国时区）
+         * 将 timestamp 转换为中国时区（东八区）的时间字符串
          */
         formatTime: function(timestamp) {
             const date = new Date(timestamp * 1000);
-            const month = (date.getMonth() + 1).toString().padStart(2, '0');
-            const day = date.getDate().toString().padStart(2, '0');
-            const hours = date.getHours().toString().padStart(2, '0');
-            const minutes = date.getMinutes().toString().padStart(2, '0');
+            
+            try {
+                const chinaDateStr = date.toLocaleString('zh-CN', {
+                    timeZone: 'Asia/Shanghai',
+                    year: 'numeric',
+                    month: '2-digit',
+                    day: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false
+                });
+                
+                const match = chinaDateStr.match(/(\d{4})\/(\d{2})\/(\d{2}),?\s*(\d{2}):(\d{2})/);
+                if (match) {
+                    return `${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
+                }
+            } catch (e) {
+                console.warn('toLocaleString with timeZone failed, using fallback:', e);
+            }
+            
+            const chinaOffset = 8 * 60;
+            const localOffset = date.getTimezoneOffset();
+            const totalOffset = localOffset + chinaOffset;
+            
+            const chinaDate = new Date(date.getTime() + totalOffset * 60 * 1000);
+            
+            const month = (chinaDate.getUTCMonth() + 1).toString().padStart(2, '0');
+            const day = chinaDate.getUTCDate().toString().padStart(2, '0');
+            const hours = chinaDate.getUTCHours().toString().padStart(2, '0');
+            const minutes = chinaDate.getUTCMinutes().toString().padStart(2, '0');
+            
             return `${month}-${day} ${hours}:${minutes}`;
         },
 
