@@ -3,6 +3,7 @@
 配置管理器 - 统一配置加载和缓存
 """
 import os
+import sys
 import time
 import yaml
 from typing import Any, Dict, Optional, List
@@ -23,8 +24,45 @@ class ConfigManager:
         return cls._instance
 
     def __init__(self):
-        self._config_path = "config.yaml"
-        self._watchers: list = []
+        if not hasattr(self, '_config_path'):
+            self._config_path = self._find_config_file()
+            self._watchers: list = []
+            logging.info(f"📁 配置文件路径: {self._config_path}")
+
+    def _find_config_file(self) -> str:
+        """
+        查找配置文件
+        搜索顺序：
+        1. 环境变量 CONFIG_PATH
+        2. 当前目录 config.yaml
+        3. 脚本所在目录 config.yaml
+        4. 当前目录 config.yml
+        5. 脚本所在目录 config.yml
+        """
+        # 1. 环境变量
+        env_path = os.environ.get('CONFIG_PATH')
+        if env_path and os.path.exists(env_path):
+            return env_path
+
+        # 搜索目录列表
+        search_dirs = [
+            os.getcwd(),
+            os.path.dirname(os.path.abspath(__file__)),
+        ]
+
+        # 搜索文件名列表
+        config_names = ['config.yaml', 'config.yml']
+
+        for search_dir in search_dirs:
+            for config_name in config_names:
+                config_path = os.path.join(search_dir, config_name)
+                if os.path.exists(config_path):
+                    return config_path
+
+        # 如果都没找到，返回默认路径（当前目录的 config.yaml）
+        default_path = os.path.join(os.getcwd(), 'config.yaml')
+        logging.warning(f"⚠️ 未找到配置文件，将使用默认路径: {default_path}")
+        return default_path
 
     def _should_reload(self) -> bool:
         """检查是否需要重新加载配置"""
@@ -167,29 +205,48 @@ def get_multi_room_config() -> List[Dict]:
     获取多房间配置列表
     返回格式: [{'room_id': int, 'nickname': str, 'enabled': bool}, ...]
     """
+    # 先检查是否启用多房间
+    multi_room_enabled = config_manager.get("multi_room", "enable", default=False)
+    logging.info(f"📊 多房间配置读取: enable={multi_room_enabled}")
+    
+    # 获取 rooms 配置
     rooms = config_manager.get("multi_room", "rooms", default=[])
+    logging.info(f"📊 多房间配置原始数据: rooms={rooms}")
+    
     if not isinstance(rooms, list):
         rooms = []
+        logging.warning("⚠️ multi_room.rooms 不是列表类型，将使用空列表")
     
     # 处理每个房间配置
     processed_rooms = []
-    for room in rooms:
+    for idx, room in enumerate(rooms):
         if isinstance(room, dict):
             room_id = room.get("room_id")
             if room_id:
                 try:
                     room_id = int(room_id)
+                    nickname = room.get("nickname", f"直播间 {room_id}")
+                    enabled = room.get("enabled", True)
                     processed_rooms.append({
                         "room_id": room_id,
-                        "nickname": room.get("nickname", f"直播间 {room_id}"),
-                        "enabled": room.get("enabled", True)
+                        "nickname": nickname,
+                        "enabled": enabled
                     })
+                    logging.info(f"📊 房间配置 [{idx}]: room_id={room_id}, nickname={nickname}, enabled={enabled}")
                 except (ValueError, TypeError):
+                    logging.error(f"❌ 房间ID格式错误: {room_id}")
                     continue
+            else:
+                logging.warning(f"⚠️ 房间配置缺少 room_id: {room}")
+        else:
+            logging.warning(f"⚠️ 房间配置不是字典类型: {room}")
+    
+    logging.info(f"📊 处理后的房间列表: {processed_rooms}")
     
     # 如果没有配置多房间但启用了多房间功能，回退到默认房间
-    if is_multi_room_enabled() and not processed_rooms:
+    if multi_room_enabled and not processed_rooms:
         default_room_id = config_manager.get("bilibili", "room_id", default=22391541)
+        logging.warning(f"⚠️ 启用了多房间但未配置房间，回退到默认房间: {default_room_id}")
         processed_rooms.append({
             "room_id": default_room_id,
             "nickname": "默认直播间",

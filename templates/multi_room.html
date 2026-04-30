@@ -310,7 +310,20 @@
     </div>
 
     <!-- 导出数据模态框 -->
-    <div class="modal fade" id="export-modal" tabindex="-1">
+    <style>
+        /* 确保导出模态框在最顶层 */
+        #export-modal {
+            z-index: 10000 !important;
+        }
+        #export-modal .modal-backdrop {
+            z-index: 9999 !important;
+        }
+        /* 防止 waiting-modal 遮挡 */
+        #waiting-modal {
+            z-index: 9998 !important;
+        }
+    </style>
+    <div class="modal fade" id="export-modal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-lg">
             <div class="modal-content">
                 <div class="modal-header">
