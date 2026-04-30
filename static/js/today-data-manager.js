@@ -213,7 +213,7 @@
             if (data.length === 0) {
                 container.innerHTML = `
                     <tr>
-                        <td colspan="2" class="text-center py-4 empty-data-cell">
+                        <td colspan="3" class="text-center py-4 empty-data-cell">
                             <div class="d-flex flex-column align-items-center justify-content-center">
                                 <i class="bi bi-inbox text-3xl text-bilibili-light mb-2"></i>
                                 <p class="mb-0 text-muted">今日暂无鸽切数据</p>
@@ -305,8 +305,31 @@
                     }
                 }
                 
+                const currentRating = item.rating || 0;
+                const isRated = currentRating > 0;
+                
+                let starsHtml = '';
+                if (isRated) {
+                    const filledStars = '★'.repeat(currentRating);
+                    const emptyStars = '☆'.repeat(5 - currentRating);
+                    starsHtml = `<span class="rated-stars" title="已评分: ${currentRating}星">${filledStars}${emptyStars}</span>`;
+                } else {
+                    starsHtml = `
+                        <div class="rating-stars" data-record-id="${item.id}">
+                            <span class="star" data-value="1">☆</span>
+                            <span class="star" data-value="2">☆</span>
+                            <span class="star" data-value="3">☆</span>
+                            <span class="star" data-value="4">☆</span>
+                            <span class="star" data-value="5">☆</span>
+                        </div>
+                    `;
+                }
+                
                 return `
                     <tr class="data-row" ${rowStyle}>
+                        <td class="table-cell-center rating-cell">
+                            ${starsHtml}
+                        </td>
                         <td class="table-cell-center">
                             <div class="d-flex flex-column align-items-center">
                                 <span class="badge user-badge">${window.Core.escapeHtml(item.username)}</span>
@@ -323,6 +346,89 @@
             // 添加行悬停效果
             if (window.Core && window.Core.addRowHoverEffects) {
                 window.Core.addRowHoverEffects(container);
+            }
+            
+            // 初始化评分组件事件
+            this.initRatingEvents();
+        }
+
+        /**
+         * 初始化评分组件事件
+         */
+        initRatingEvents() {
+            const ratingContainers = document.querySelectorAll('.rating-stars');
+            ratingContainers.forEach(container => {
+                const stars = container.querySelectorAll('.star');
+                const recordId = container.dataset.recordId;
+                
+                stars.forEach((star, index) => {
+                    // 悬停效果
+                    star.addEventListener('mouseenter', () => {
+                        for (let i = 0; i <= index; i++) {
+                            stars[i].textContent = '★';
+                            stars[i].classList.add('hovered');
+                        }
+                        for (let i = index + 1; i < 5; i++) {
+                            stars[i].textContent = '☆';
+                            stars[i].classList.remove('hovered');
+                        }
+                    });
+                    
+                    // 离开恢复
+                    star.addEventListener('mouseleave', () => {
+                        stars.forEach(s => {
+                            s.textContent = '☆';
+                            s.classList.remove('hovered');
+                        });
+                    });
+                    
+                    // 点击评分
+                    star.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const rating = parseInt(star.dataset.value);
+                        this.submitRating(recordId, rating, container);
+                    });
+                });
+            });
+        }
+
+        /**
+         * 提交评分
+         */
+        async submitRating(recordId, rating, container) {
+            try {
+                const response = await fetch('/api/record/rate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        id: parseInt(recordId),
+                        rating: rating
+                    })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    // 替换为已评分显示
+                    const filledStars = '★'.repeat(rating);
+                    const emptyStars = '☆'.repeat(5 - rating);
+                    container.outerHTML = `<span class="rated-stars" title="已评分: ${rating}星">${filledStars}${emptyStars}</span>`;
+                    
+                    if (window.Core && window.Core.showNotification) {
+                        window.Core.showNotification(`评分成功: ${rating} 星`, 'success');
+                    }
+                } else {
+                    if (window.Core && window.Core.showNotification) {
+                        window.Core.showNotification(result.error || '评分失败', 'error');
+                    }
+                }
+            } catch (error) {
+                console.error('提交评分失败:', error);
+                if (window.Core && window.Core.showNotification) {
+                    window.Core.showNotification('评分失败: ' + error.message, 'error');
+                }
             }
         }
 
