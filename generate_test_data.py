@@ -94,7 +94,12 @@ def init_database():
             slice_url TEXT,
             skip_reason TEXT,
             email_status TEXT DEFAULT 'none',
-            email_sent_time REAL
+            email_sent_time REAL,
+            rating INTEGER DEFAULT 0,
+            rating_time REAL,
+            rating_comment TEXT,
+            rating_email_status TEXT DEFAULT 'none',
+            rating_email_time REAL
         )
     ''')
     

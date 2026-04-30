@@ -1444,6 +1444,82 @@ def delete_record():
         'message': '删除成功'
     })
 
+@app.route('/api/record/rate', methods=['POST'])
+@api_error_handler
+def rate_record():
+    """对记录进行评分"""
+    data = request.json
+    record_id = data.get('id')
+    rating = data.get('rating')
+    rating_comment = data.get('comment', '')
+
+    if not record_id:
+        raise ValueError('记录ID不能为空')
+    
+    if rating is None:
+        raise ValueError('评分为空')
+    
+    rating = int(rating)
+    if rating < 1 or rating > 5:
+        raise ValueError('评分必须在 1-5 之间')
+
+    record = data_manager.get_record_by_id(record_id)
+    if not record:
+        raise FileNotFoundError(f"记录 {record_id} 不存在")
+
+    data_manager.update_rating(record_id, rating, rating_comment)
+    logging.info(f"⭐ 记录 {record_id} 已被评分: {rating} 星")
+
+    def send_rating_email_async():
+        """异步发送评分邮件通知"""
+        try:
+            email_config = get_config("email")
+            if not email_config or not email_config.get('sender'):
+                logging.warning("⚠️ 邮件配置不完整，跳过评分邮件发送")
+                return
+            
+            email_notifier = EmailNotifier(email_config)
+            china_time = get_china_time()
+            
+            username = record.get('username', '未知用户')
+            content = record.get('content', '无内容')
+            room_title = record.get('room_title', '未知直播间')
+            
+            stars = '⭐' * rating + '☆' * (5 - rating)
+            
+            subject = f"【评分通知】记录 {record_id} 收到新评分"
+            
+            email_content = f"""收到新的评分通知！
+
+记录ID: {record_id}
+用户: {username}
+直播间: {room_title}
+弹幕内容: {content}
+
+评分: {stars} ({rating}/5 星)
+{"评论: " + rating_comment if rating_comment else ""}
+评分时间: {china_time}
+"""
+            
+            if email_notifier.send_email(subject, email_content):
+                data_manager.update_rating_email_status(record_id, 'success')
+                logging.info(f"📧 评分邮件发送成功: 记录 {record_id}")
+            else:
+                data_manager.update_rating_email_status(record_id, 'failed')
+                logging.warning(f"⚠️ 评分邮件发送失败: 记录 {record_id}")
+                
+        except Exception as e:
+            logging.error(f"❌ 发送评分邮件时出错: {e}")
+            data_manager.update_rating_email_status(record_id, 'failed')
+
+    email_thread = threading.Thread(target=send_rating_email_async)
+    email_thread.start()
+
+    return jsonify({
+        'success': True,
+        'message': f'评分成功: {rating} 星'
+    })
+
 @app.route('/api/music/list')
 @api_error_handler
 def get_music_list():
