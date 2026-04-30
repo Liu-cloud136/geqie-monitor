@@ -21,7 +21,7 @@ announcement:
 
 # B站API配置
 bilibili:
-  room_id: 22391541  # 请修改为您的直播间ID
+  room_id: 22391541  # 请修改为您的直播间ID（默认房间，向后兼容）
   api_urls:
     - "https://api.live.bilibili.com/room/v1/Room/get_info?id={room_id}"
     - "https://api.live.bilibili.com/room/v1/Room/room_init?id={room_id}"
@@ -29,6 +29,18 @@ bilibili:
     User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     Referer: "https://live.bilibili.com/{room_id}"
     Origin: "https://live.bilibili.com"
+
+# 多房间监控配置（可选，启用后可同时监控多个直播间）
+multi_room:
+  enable: false  # 是否启用多房间监控
+  rooms:
+    # 房间配置示例 - 可以添加多个房间
+    # - room_id: 22391541    # 直播间ID
+    #   nickname: "主直播间"    # 房间昵称（用于前端显示）
+    #   enabled: true           # 是否启用该房间监控
+    # - room_id: 12345678
+    #   nickname: "副直播间"
+    #   enabled: true
 
 # 邮件配置（可选）
 email:

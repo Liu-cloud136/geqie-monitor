@@ -5,7 +5,7 @@
 import os
 import time
 import yaml
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List
 import logging
 
 
@@ -155,3 +155,51 @@ def get_bilibili_headers(room_id: int) -> Dict:
         k: v.format(room_id=room_id) if '{room_id}' in v else v
         for k, v in headers.items()
     }
+
+
+def is_multi_room_enabled() -> bool:
+    """检查是否启用多房间监控"""
+    return config_manager.get("multi_room", "enable", default=False)
+
+
+def get_multi_room_config() -> List[Dict]:
+    """
+    获取多房间配置列表
+    返回格式: [{'room_id': int, 'nickname': str, 'enabled': bool}, ...]
+    """
+    rooms = config_manager.get("multi_room", "rooms", default=[])
+    if not isinstance(rooms, list):
+        rooms = []
+    
+    # 处理每个房间配置
+    processed_rooms = []
+    for room in rooms:
+        if isinstance(room, dict):
+            room_id = room.get("room_id")
+            if room_id:
+                try:
+                    room_id = int(room_id)
+                    processed_rooms.append({
+                        "room_id": room_id,
+                        "nickname": room.get("nickname", f"直播间 {room_id}"),
+                        "enabled": room.get("enabled", True)
+                    })
+                except (ValueError, TypeError):
+                    continue
+    
+    # 如果没有配置多房间但启用了多房间功能，回退到默认房间
+    if is_multi_room_enabled() and not processed_rooms:
+        default_room_id = config_manager.get("bilibili", "room_id", default=22391541)
+        processed_rooms.append({
+            "room_id": default_room_id,
+            "nickname": "默认直播间",
+            "enabled": True
+        })
+    
+    return processed_rooms
+
+
+def get_enabled_rooms() -> List[Dict]:
+    """获取所有启用的房间列表"""
+    rooms = get_multi_room_config()
+    return [room for room in rooms if room.get("enabled", True)]
