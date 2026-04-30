@@ -99,9 +99,17 @@ class DataManager:
                     slice_url TEXT,
                     skip_reason TEXT,
                     email_status TEXT DEFAULT 'none',
-                    email_sent_time REAL
+                    email_sent_time REAL,
+                    rating INTEGER DEFAULT 0,
+                    rating_time REAL,
+                    rating_comment TEXT,
+                    rating_email_status TEXT DEFAULT 'none',
+                    rating_email_time REAL
                 )
             ''')
+
+            # 迁移现有表结构 - 添加评分相关字段
+            self._migrate_database(cursor)
 
             # 创建日期索引
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_date ON geqie_data(date)')
@@ -110,6 +118,26 @@ class DataManager:
             conn.commit()
         finally:
             conn.close()
+
+    def _migrate_database(self, cursor):
+        """迁移数据库表结构，添加新字段"""
+        try:
+            # 检查是否需要添加 rating 字段
+            cursor.execute("PRAGMA table_info(geqie_data)")
+            columns = [row[1] for row in cursor.fetchall()]
+            
+            if 'rating' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating INTEGER DEFAULT 0')
+            if 'rating_time' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_time REAL')
+            if 'rating_comment' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_comment TEXT')
+            if 'rating_email_status' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_email_status TEXT DEFAULT "none"')
+            if 'rating_email_time' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_email_time REAL')
+        except Exception as e:
+            logging.warning(f"数据库迁移警告: {e}")
 
     def add_geqie_record(self, username: str, content: str, room_id: int, room_title: str = None) -> int:
         """添加鸽切记录，返回记录ID"""
@@ -267,6 +295,33 @@ class DataManager:
             cursor.execute('''
                 UPDATE geqie_data
                 SET email_status = ?, email_sent_time = ?
+                WHERE id = ?
+            ''', (status, sent_time, record_id))
+            conn.commit()
+
+    def update_rating(self, record_id: int, rating: int, rating_comment: str = None):
+        """更新记录的评分"""
+        if rating < 1 or rating > 5:
+            raise ValueError("评分必须在 1-5 之间")
+        
+        rating_time = datetime.now().timestamp()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                UPDATE geqie_data
+                SET rating = ?, rating_time = ?, rating_comment = ?
+                WHERE id = ?
+            ''', (rating, rating_time, rating_comment, record_id))
+            conn.commit()
+
+    def update_rating_email_status(self, record_id: int, status: str):
+        """更新记录的评分邮件发送状态"""
+        sent_time = datetime.now().timestamp() if status in ('success', 'failed') else None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                UPDATE geqie_data
+                SET rating_email_status = ?, rating_email_time = ?
                 WHERE id = ?
             ''', (status, sent_time, record_id))
             conn.commit()
