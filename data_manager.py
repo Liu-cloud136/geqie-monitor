@@ -99,9 +99,17 @@ class DataManager:
                     slice_url TEXT,
                     skip_reason TEXT,
                     email_status TEXT DEFAULT 'none',
-                    email_sent_time REAL
+                    email_sent_time REAL,
+                    rating INTEGER DEFAULT 0,
+                    rating_time REAL,
+                    rating_comment TEXT,
+                    rating_email_status TEXT DEFAULT 'none',
+                    rating_email_time REAL
                 )
             ''')
+
+            # 迁移现有表结构 - 添加评分相关字段
+            self._migrate_database(cursor)
 
             # 创建日期索引
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_date ON geqie_data(date)')
@@ -110,6 +118,26 @@ class DataManager:
             conn.commit()
         finally:
             conn.close()
+
+    def _migrate_database(self, cursor):
+        """迁移数据库表结构，添加新字段"""
+        try:
+            # 检查是否需要添加 rating 字段
+            cursor.execute("PRAGMA table_info(geqie_data)")
+            columns = [row[1] for row in cursor.fetchall()]
+            
+            if 'rating' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating INTEGER DEFAULT 0')
+            if 'rating_time' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_time REAL')
+            if 'rating_comment' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_comment TEXT')
+            if 'rating_email_status' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_email_status TEXT DEFAULT "none"')
+            if 'rating_email_time' not in columns:
+                cursor.execute('ALTER TABLE geqie_data ADD COLUMN rating_email_time REAL')
+        except Exception as e:
+            logging.warning(f"数据库迁移警告: {e}")
 
     def add_geqie_record(self, username: str, content: str, room_id: int, room_title: str = None) -> int:
         """添加鸽切记录，返回记录ID"""
@@ -271,6 +299,33 @@ class DataManager:
             ''', (status, sent_time, record_id))
             conn.commit()
 
+    def update_rating(self, record_id: int, rating: int, rating_comment: str = None):
+        """更新记录的评分"""
+        if rating < 1 or rating > 5:
+            raise ValueError("评分必须在 1-5 之间")
+        
+        rating_time = datetime.now().timestamp()
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                UPDATE geqie_data
+                SET rating = ?, rating_time = ?, rating_comment = ?
+                WHERE id = ?
+            ''', (rating, rating_time, rating_comment, record_id))
+            conn.commit()
+
+    def update_rating_email_status(self, record_id: int, status: str):
+        """更新记录的评分邮件发送状态"""
+        sent_time = datetime.now().timestamp() if status in ('success', 'failed') else None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                UPDATE geqie_data
+                SET rating_email_status = ?, rating_email_time = ?
+                WHERE id = ?
+            ''', (status, sent_time, record_id))
+            conn.commit()
+
     def _invalidate_stats_cache(self):
         """清除统计相关的缓存"""
         self._cache.delete('total_stats')
@@ -285,6 +340,322 @@ class DataManager:
             cursor.execute('DELETE FROM geqie_data WHERE id = ?', (record_id,))
             conn.commit()
         self._invalidate_stats_cache()
+    
+    # ============================================================================
+    # 多房间数据查询方法
+    # ============================================================================
+    
+    def get_data_by_room_and_date(self, room_id: int, date: str = None) -> List[Dict]:
+        """
+        获取指定房间在指定日期的数据
+        如果不指定日期，则获取今天的数据
+        """
+        if date is None:
+            china_tz = get_china_tz()
+            date = datetime.now(china_tz).strftime('%Y-%m-%d')
+        
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT * FROM geqie_data
+                WHERE room_id = ? AND date = ?
+                ORDER BY timestamp DESC
+            ''', (room_id, date))
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+    
+    def get_data_by_room(self, room_id: int, days: int = 7) -> List[Dict]:
+        """
+        获取指定房间最近几天的数据
+        """
+        china_tz = get_china_tz()
+        min_date = (datetime.now(china_tz) - timedelta(days=days)).strftime('%Y-%m-%d')
+        
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT * FROM geqie_data
+                WHERE room_id = ? AND date >= ?
+                ORDER BY date DESC, timestamp DESC
+            ''', (room_id, min_date))
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
+    
+    def get_room_stats(self, room_id: int, days: int = 7) -> Dict:
+        """
+        获取指定房间的统计数据
+        """
+        cache_key = f'room_stats_{room_id}_{days}'
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+        
+        china_tz = get_china_tz()
+        today = datetime.now(china_tz).strftime('%Y-%m-%d')
+        week_ago = (datetime.now(china_tz) - timedelta(days=days)).strftime('%Y-%m-%d')
+        
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # 总体统计
+            cursor.execute('''
+                SELECT
+                    COUNT(*) as total_count,
+                    COUNT(CASE WHEN date = ? THEN 1 END) as today_count,
+                    COUNT(CASE WHEN date >= ? THEN 1 END) as recent_count
+                FROM geqie_data
+                WHERE room_id = ?
+            ''', (today, week_ago, room_id))
+            row = cursor.fetchone()
+            
+            # 活跃用户
+            cursor.execute('''
+                SELECT username, COUNT(*) as count
+                FROM geqie_data
+                WHERE room_id = ? AND date >= ?
+                GROUP BY username
+                ORDER BY count DESC
+                LIMIT 5
+            ''', (room_id, week_ago))
+            top_users = cursor.fetchall()
+            
+            # 每日统计
+            cursor.execute('''
+                SELECT date, COUNT(*) as count
+                FROM geqie_data
+                WHERE room_id = ? AND date >= ?
+                GROUP BY date
+                ORDER BY date DESC
+            ''', (room_id, week_ago))
+            daily_stats = cursor.fetchall()
+        
+        result = {
+            'room_id': room_id,
+            'total_count': row[0] or 0,
+            'today_count': row[1] or 0,
+            'recent_count': row[2] or 0,
+            'top_users': [{'username': user, 'count': count} for user, count in top_users],
+            'daily_stats': [{'date': date, 'count': count} for date, count in daily_stats]
+        }
+        
+        self._cache.set(cache_key, result, ttl=60)
+        return result
+    
+    def get_all_rooms_stats(self, days: int = 7) -> List[Dict]:
+        """
+        获取所有房间的统计数据（用于对比分析）
+        """
+        cache_key = f'all_rooms_stats_{days}'
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+        
+        china_tz = get_china_tz()
+        today = datetime.now(china_tz).strftime('%Y-%m-%d')
+        week_ago = (datetime.now(china_tz) - timedelta(days=days)).strftime('%Y-%m-%d')
+        
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # 获取所有有数据的房间列表
+            cursor.execute('''
+                SELECT DISTINCT room_id, room_title
+                FROM geqie_data
+                ORDER BY room_id
+            ''')
+            rooms = cursor.fetchall()
+            
+            # 为每个房间获取统计数据
+            result = []
+            for room_id, room_title in rooms:
+                # 总体统计
+                cursor.execute('''
+                    SELECT
+                        COUNT(*) as total_count,
+                        COUNT(CASE WHEN date = ? THEN 1 END) as today_count,
+                        COUNT(CASE WHEN date >= ? THEN 1 END) as week_count
+                    FROM geqie_data
+                    WHERE room_id = ?
+                ''', (today, week_ago, room_id))
+                row = cursor.fetchone()
+                
+                # 获取房间标题（如果没有，使用room_id）
+                title = room_title or f"直播间 {room_id}"
+                
+                result.append({
+                    'room_id': room_id,
+                    'room_title': title,
+                    'total_count': row[0] or 0,
+                    'today_count': row[1] or 0,
+                    'week_count': row[2] or 0
+                })
+        
+        self._cache.set(cache_key, result, ttl=60)
+        return result
+    
+    def get_room_comparison(self, days: int = 7) -> Dict:
+        """
+        获取房间对比数据（用于可视化对比）
+        """
+        china_tz = get_china_tz()
+        min_date = (datetime.now(china_tz) - timedelta(days=days)).strftime('%Y-%m-%d')
+        
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # 获取每个房间的每日数据
+            cursor.execute('''
+                SELECT room_id, date, COUNT(*) as count, room_title
+                FROM geqie_data
+                WHERE date >= ?
+                GROUP BY room_id, date
+                ORDER BY room_id, date
+            ''', (min_date,))
+            rows = cursor.fetchall()
+            
+            # 按房间分组
+            room_data = {}
+            for room_id, date, count, room_title in rows:
+                if room_id not in room_data:
+                    room_data[room_id] = {
+                        'room_id': room_id,
+                        'room_title': room_title or f"直播间 {room_id}",
+                        'daily_data': [],
+                        'total_count': 0
+                    }
+                room_data[room_id]['daily_data'].append({'date': date, 'count': count})
+                room_data[room_id]['total_count'] += count
+            
+            # 转换为列表并排序
+            result = sorted(
+                room_data.values(),
+                key=lambda x: x['total_count'],
+                reverse=True
+            )
+        
+        return {
+            'comparison_data': result,
+            'days': days
+        }
+    
+    def get_keyword_frequency_by_room(self, room_id: int = None, days: int = 7) -> Dict:
+        """
+        获取关键词出现频率统计（按房间）
+        如果指定 room_id，则只获取该房间的数据；否则获取所有房间的汇总
+        """
+        cache_key = f'keyword_freq_{room_id or "all"}_{days}'
+        cached = self._cache.get(cache_key)
+        if cached is not None:
+            return cached
+        
+        china_tz = get_china_tz()
+        min_date = (datetime.now(china_tz) - timedelta(days=days)).strftime('%Y-%m-%d')
+        
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            
+            # 构建查询条件
+            query = '''
+                SELECT room_id, room_title, content
+                FROM geqie_data
+                WHERE date >= ?
+            '''
+            params = [min_date]
+            
+            if room_id is not None:
+                query += ' AND room_id = ?'
+                params.append(room_id)
+            
+            cursor.execute(query, params)
+            rows = cursor.fetchall()
+            
+            # 统计关键词频率
+            import re
+            # 简单的关键词提取（使用空格或标点分割）
+            keyword_pattern = re.compile(r'[\u4e00-\u9fa5]+')
+            
+            # 按房间统计
+            room_keywords = {}
+            all_keywords = {}
+            
+            for rid, room_title, content in rows:
+                if not content:
+                    continue
+                
+                # 提取中文关键词
+                keywords = keyword_pattern.findall(content)
+                
+                # 初始化房间统计
+                if rid not in room_keywords:
+                    room_keywords[rid] = {
+                        'room_id': rid,
+                        'room_title': room_title or f"直播间 {rid}",
+                        'keywords': {},
+                        'total_danmaku': 0
+                    }
+                
+                room_keywords[rid]['total_danmaku'] += 1
+                
+                # 统计关键词
+                for kw in keywords:
+                    if len(kw) >= 2:  # 只统计长度>=2的词
+                        # 全房间统计
+                        all_keywords[kw] = all_keywords.get(kw, 0) + 1
+                        # 按房间统计
+                        room_keywords[rid]['keywords'][kw] = room_keywords[rid]['keywords'].get(kw, 0) + 1
+            
+            # 格式化结果
+            result = {
+                'all_keywords': sorted(
+                    [{'keyword': k, 'count': v} for k, v in all_keywords.items()],
+                    key=lambda x: x['count'],
+                    reverse=True
+                )[:50],  # 只返回前50个
+                'room_keywords': []
+            }
+            
+            # 格式化每个房间的关键词
+            for rid, data in room_keywords.items():
+                sorted_keywords = sorted(
+                    [{'keyword': k, 'count': v} for k, v in data['keywords'].items()],
+                    key=lambda x: x['count'],
+                    reverse=True
+                )[:20]  # 每个房间返回前20个
+                
+                result['room_keywords'].append({
+                    'room_id': rid,
+                    'room_title': data['room_title'],
+                    'total_danmaku': data['total_danmaku'],
+                    'keywords': sorted_keywords
+                })
+        
+        self._cache.set(cache_key, result, ttl=300)  # 缓存5分钟
+        return result
+    
+    def get_rooms_with_data(self) -> List[Dict]:
+        """
+        获取所有有数据记录的房间列表
+        """
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute('''
+                SELECT DISTINCT room_id, room_title,
+                       (SELECT COUNT(*) FROM geqie_data g2 WHERE g2.room_id = g1.room_id) as total_count,
+                       (SELECT MAX(date) FROM geqie_data g2 WHERE g2.room_id = g1.room_id) as last_date
+                FROM geqie_data g1
+                ORDER BY total_count DESC
+            ''')
+            rows = cursor.fetchall()
+            
+            return [
+                {
+                    'room_id': row[0],
+                    'room_title': row[1] or f"直播间 {row[0]}",
+                    'total_count': row[2],
+                    'last_date': row[3]
+                }
+                for row in rows
+            ]
 
     def test_connection(self):
         """测试数据库连接"""
