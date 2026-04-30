@@ -40,6 +40,9 @@ from cache_manager import cache_manager, cached, invalidate_cache
 from http_client import http_client
 from data_manager import data_manager
 
+# 导入独立的在线聊天室模块
+import live_chatroom
+
 from flask import Flask, render_template, jsonify, Response, send_file, send_from_directory, session, request
 import flask
 from flask_compress import Compress
@@ -2112,6 +2115,287 @@ def handle_get_muted_list():
         logging.error(f"获取禁言列表错误: {e}")
 
 
+# ==================== 独立在线聊天室 WebSocket 事件 ====================
+# 完全独立于现有聊天/留言板系统
+
+@socketio.on('live_chat_join')
+def handle_live_chat_join(data):
+    """处理用户加入聊天室"""
+    try:
+        sid = flask.request.sid
+        client_ip = flask.request.remote_addr
+
+        if not live_chatroom.LIVE_CHATROOM_ENABLE:
+            emit('live_chat_error', {'message': '聊天室功能未启用'})
+            return
+
+        username = data.get('username', '')
+        if not username:
+            import random
+            adjectives = live_chatroom.USERNAME_ADJECTIVES
+            nouns = live_chatroom.USERNAME_NOUNS
+            adj = random.choice(adjectives)
+            noun = random.choice(nouns)
+            random_num = random.randint(100, 999)
+            username = f"{adj}{noun}{random_num}"
+
+        live_chatroom.add_online_user(sid, client_ip, username)
+
+        emit('live_chat_joined', {
+            'username': username,
+            'online_count': live_chatroom.get_online_count()
+        })
+
+        recent_messages = live_chatroom.get_recent_messages(50)
+        emit('live_chat_history', {'messages': recent_messages})
+
+        socketio.emit('live_chat_user_online', {
+            'username': username,
+            'online_count': live_chatroom.get_online_count()
+        })
+
+        logging.info(f"💬 [聊天室] 用户 {username} ({client_ip}) 加入聊天室")
+
+    except Exception as e:
+        logging.error(f"处理聊天室加入错误: {e}")
+        emit('live_chat_error', {'message': '加入聊天室失败'})
+
+
+@socketio.on('live_chat_message')
+def handle_live_chat_message(data):
+    """处理聊天室消息"""
+    try:
+        sid = flask.request.sid
+        client_ip = flask.request.remote_addr
+
+        if not live_chatroom.LIVE_CHATROOM_ENABLE:
+            emit('live_chat_error', {'message': '聊天室功能未启用'})
+            return
+
+        user_info = live_chatroom.online_users.get(sid)
+        if not user_info:
+            emit('live_chat_error', {'message': '请先加入聊天室'})
+            return
+
+        username = user_info['username']
+        content = data.get('content', '').strip()
+
+        if not content:
+            emit('live_chat_error', {'message': '消息内容不能为空'})
+            return
+
+        if len(content) > live_chatroom.MAX_MESSAGE_LENGTH:
+            emit('live_chat_error', {'message': f'消息长度不能超过 {live_chatroom.MAX_MESSAGE_LENGTH} 字符'})
+            return
+
+        mute_info = live_chatroom.check_muted(client_ip)
+        if mute_info:
+            remaining = mute_info['remaining']
+            emit('live_chat_error', {
+                'message': f'您已被禁言，剩余时间: {remaining // 60}分{remaining % 60}秒',
+                'is_muted': True,
+                'remaining_time': remaining
+            })
+            return
+
+        filtered_content, is_valid = live_chatroom.filter_room_sensitive_words(content)
+        if not is_valid:
+            emit('live_chat_error', {'message': '消息包含敏感词，已被拒绝'})
+            logging.warning(f"🚫 [聊天室] 消息被拒绝: {username} - {content}")
+            return
+
+        chat_message = live_chatroom.create_message(username, filtered_content, client_ip)
+        live_chatroom.add_message(chat_message)
+
+        socketio.emit('live_chat_message', chat_message)
+
+        logging.info(f"💬 [聊天室] 消息广播: {username} - {filtered_content[:50]}...")
+
+    except Exception as e:
+        logging.error(f"处理聊天室消息错误: {e}")
+        emit('live_chat_error', {'message': '发送消息失败'})
+
+
+@socketio.on('live_chat_admin_login')
+def handle_live_chat_admin_login(data):
+    """聊天室管理员登录"""
+    try:
+        password = data.get('password', '')
+        admin_password = get_config("app", "admin_password", default="changeme")
+
+        if password == admin_password:
+            emit('live_chat_admin_login_success', {
+                'message': '登录成功',
+                'muted_list': live_chatroom.get_muted_list(),
+                'online_users': live_chatroom.get_online_users()
+            })
+            logging.info(f"🔑 [聊天室] 管理员登录成功")
+        else:
+            emit('live_chat_admin_login_failed', {'message': '密码错误'})
+            logging.warning(f"⚠️ [聊天室] 管理员登录失败: 密码错误")
+
+    except Exception as e:
+        logging.error(f"聊天室管理员登录错误: {e}")
+        emit('live_chat_error', {'message': '登录失败'})
+
+
+@socketio.on('live_chat_admin_mute')
+def handle_live_chat_admin_mute(data):
+    """聊天室管理员禁言用户"""
+    try:
+        sid = flask.request.sid
+        user_info = live_chatroom.online_users.get(sid)
+
+        password = data.get('password', '')
+        admin_password = get_config("app", "admin_password", default="changeme")
+
+        if password != admin_password:
+            emit('live_chat_admin_operation_failed', {'message': '权限验证失败'})
+            logging.warning(f"⚠️ [聊天室] 禁言操作失败: 密码错误")
+            return
+
+        target_ip = data.get('ip', '')
+        reason = data.get('reason', '违规行为')
+        duration = data.get('duration', live_chatroom.DEFAULT_MUTE_DURATION)
+
+        if not target_ip:
+            emit('live_chat_admin_operation_failed', {'message': '缺少目标IP'})
+            return
+
+        mute_info = live_chatroom.mute_user(target_ip, reason, duration)
+
+        socketio.emit('live_chat_user_muted', {
+            'ip': target_ip,
+            'until': mute_info['until'],
+            'remaining': mute_info['remaining'],
+            'reason': reason
+        })
+
+        emit('live_chat_admin_operation_success', {
+            'message': f'已禁言用户 {target_ip}',
+            'muted_list': live_chatroom.get_muted_list()
+        })
+
+    except Exception as e:
+        logging.error(f"聊天室禁言用户错误: {e}")
+        emit('live_chat_admin_operation_failed', {'message': '操作失败'})
+
+
+@socketio.on('live_chat_admin_unmute')
+def handle_live_chat_admin_unmute(data):
+    """聊天室管理员解禁用户"""
+    try:
+        password = data.get('password', '')
+        admin_password = get_config("app", "admin_password", default="changeme")
+
+        if password != admin_password:
+            emit('live_chat_admin_operation_failed', {'message': '权限验证失败'})
+            logging.warning(f"⚠️ [聊天室] 解禁操作失败: 密码错误")
+            return
+
+        target_ip = data.get('ip', '')
+
+        if not target_ip:
+            emit('live_chat_admin_operation_failed', {'message': '缺少目标IP'})
+            return
+
+        if live_chatroom.unmute_user(target_ip):
+            socketio.emit('live_chat_user_unmuted', {'ip': target_ip})
+
+            emit('live_chat_admin_operation_success', {
+                'message': f'已解禁用户 {target_ip}',
+                'muted_list': live_chatroom.get_muted_list()
+            })
+        else:
+            emit('live_chat_admin_operation_failed', {'message': '该用户未被禁言'})
+
+    except Exception as e:
+        logging.error(f"聊天室解禁用户错误: {e}")
+        emit('live_chat_admin_operation_failed', {'message': '操作失败'})
+
+
+@socketio.on('live_chat_get_muted_list')
+def handle_live_chat_get_muted_list():
+    """获取聊天室禁言用户列表"""
+    try:
+        muted_list = live_chatroom.get_muted_list()
+        emit('live_chat_muted_list', {'list': muted_list})
+    except Exception as e:
+        logging.error(f"获取聊天室禁言列表错误: {e}")
+
+
+@socketio.on('live_chat_leave')
+def handle_live_chat_leave():
+    """处理用户离开聊天室"""
+    try:
+        sid = flask.request.sid
+        user_info = live_chatroom.remove_online_user(sid)
+
+        if user_info:
+            socketio.emit('live_chat_user_offline', {
+                'username': user_info['username'],
+                'online_count': live_chatroom.get_online_count()
+            })
+            logging.info(f"👋 [聊天室] 用户 {user_info['username']} 离开聊天室")
+
+    except Exception as e:
+        logging.error(f"处理聊天室离开错误: {e}")
+
+
+# ==================== 独立在线聊天室 REST API ====================
+
+@app.route('/api/live-chat/config')
+@api_error_handler
+def get_live_chat_config():
+    """获取聊天室配置"""
+    return jsonify({
+        'success': True,
+        'config': {
+            'enable': live_chatroom.LIVE_CHATROOM_ENABLE,
+            'max_messages': live_chatroom.MAX_ROOM_MESSAGES,
+            'max_message_length': live_chatroom.MAX_MESSAGE_LENGTH,
+            'max_username_length': live_chatroom.MAX_USERNAME_LENGTH,
+            'username': {
+                'adjectives': live_chatroom.USERNAME_ADJECTIVES,
+                'nouns': live_chatroom.USERNAME_NOUNS
+            },
+            'filter': {
+                'enable': live_chatroom.FILTER_ENABLE,
+                'sensitive_words_count': len(live_chatroom.SENSITIVE_WORDS),
+                'filter_action': live_chatroom.FILTER_ACTION
+            },
+            'mute': {
+                'enable': live_chatroom.MUTE_ENABLE,
+                'mute_duration': live_chatroom.DEFAULT_MUTE_DURATION
+            }
+        }
+    })
+
+
+@app.route('/api/live-chat/messages')
+@api_error_handler
+def get_live_chat_messages():
+    """获取聊天室历史消息"""
+    limit = request.args.get('limit', 100, type=int)
+    messages = live_chatroom.get_recent_messages(limit)
+    return jsonify({
+        'success': True,
+        'messages': messages,
+        'count': len(messages)
+    })
+
+
+@app.route('/api/live-chat/online')
+@api_error_handler
+def get_live_chat_online():
+    """获取在线用户数"""
+    return jsonify({
+        'success': True,
+        'online_count': live_chatroom.get_online_count(),
+        'online_users': live_chatroom.get_online_users()
+    })
+
+
 # ==================== 留言板 REST API ====================
 
 # 留言板消息存储（JSON文件持久化）
@@ -3261,6 +3545,9 @@ async def start_danmaku_monitor():
 def start_web_app():
     """启动Web应用（支持WebSocket）"""
     logging.info("启动Web应用服务（支持WebSocket实时通信）")
+    
+    # 初始化独立在线聊天室模块
+    live_chatroom.init_live_chatroom()
     
     # 使用SocketIO启动应用，支持WebSocket
     try:
