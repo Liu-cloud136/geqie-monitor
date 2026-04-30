@@ -96,6 +96,46 @@
         </div>
     </div>
 
+    <!-- 独立在线聊天室组件 -->
+    <div id="live-chat-box" class="live-chat-container">
+        <div class="live-chat-toggle" id="live-chat-toggle">
+            <i class="bi bi-chat-dots-fill"></i>
+            <span class="live-chat-online-badge" id="live-chat-online-count">0</span>
+        </div>
+        <div class="live-chat-main" id="live-chat-main">
+            <div class="live-chat-header">
+                <div class="d-flex justify-content-between align-items-center w-100">
+                    <h6><i class="bi bi-chat-dots-fill me-2"></i>在线聊天室</h6>
+                    <div class="d-flex gap-2 align-items-center">
+                        <span class="live-chat-online-info">
+                            <i class="bi bi-people-fill me-1"></i>
+                            在线: <span id="live-chat-online-count-display">0</span>
+                        </span>
+                        <button class="live-chat-admin-btn" id="live-chat-admin-login" title="管理员登录">
+                            <i class="bi bi-shield-lock"></i>
+                        </button>
+                        <button class="live-chat-close" id="live-chat-close">
+                            <i class="bi bi-dash-lg"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="live-chat-messages" id="live-chat-messages">
+                <div class="live-chat-welcome">
+                    <i class="bi bi-chat-dots"></i>
+                    <p>欢迎来到在线聊天室！</p>
+                    <small>用户名自动生成，支持实时聊天</small>
+                </div>
+            </div>
+            <div class="live-chat-input-area">
+                <input type="text" id="live-chat-input" placeholder="输入消息..." maxlength="500">
+                <button id="live-chat-send">
+                    <i class="bi bi-send-fill"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- 第三方库（本地化，延迟加载） -->
     <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') | static_hashed }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/chartjs/chart.min.js') | static_hashed }}" defer></script>
@@ -119,6 +159,9 @@
     <script src="{{ url_for('static', filename='js/app-controller.js') | static_hashed }}" defer></script>
     <script src="{{ url_for('static', filename='js/music-player.js') | static_hashed }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat-manager.js') | static_hashed }}" defer></script>
+
+    <!-- 独立在线聊天室模块 -->
+    <script src="{{ url_for('static', filename='js/live-chatroom-manager.js') | static_hashed }}" defer></script>
 
     <script defer>
         // 主播信息缓存
@@ -196,6 +239,11 @@
             // 初始化聊天管理器
             if (typeof ChatManager !== 'undefined') {
                 setTimeout(() => ChatManager.init(), 600);
+            }
+
+            // 初始化独立在线聊天室
+            if (typeof LiveChatroomManager !== 'undefined') {
+                setTimeout(() => LiveChatroomManager.init(), 700);
             }
 
             // 延迟初始化并发管理器（WebSocket），让首屏先完成
