@@ -158,7 +158,7 @@
                 // 显示空数据状态
                 tbody.innerHTML = `
                     <tr>
-                        <td colspan="2" class="text-center py-4 empty-data-cell">
+                        <td colspan="3" class="text-center py-4 empty-data-cell">
                             <div class="d-flex flex-column align-items-center justify-content-center">
                                 <i class="bi bi-inbox text-3xl text-bilibili-light mb-2"></i>
                                 <p class="mb-0 text-muted">${window.Core.escapeHtml(selectedDate)} 暂无数据</p>
@@ -285,7 +285,33 @@
                     row.className = 'data-row';
                     row.setAttribute('style', rowStyle.replace('style="', '').replace('"', ''));
                     
+                    let ratingCell = '';
+                    const itemRating = item.rating || 0;
+                    
+                    if (itemRating > 0) {
+                        const filledStars = '★'.repeat(itemRating);
+                        const emptyStars = '☆'.repeat(5 - itemRating);
+                        ratingCell = `
+                            <td class="table-cell-center rating-cell">
+                                <span class="rated-stars" title="已评分: ${itemRating}星">${filledStars}${emptyStars}</span>
+                            </td>
+                        `;
+                    } else {
+                        ratingCell = `
+                            <td class="table-cell-center rating-cell">
+                                <div class="rating-stars" data-record-id="${item.id}">
+                                    <span class="star" data-value="1">☆</span>
+                                    <span class="star" data-value="2">☆</span>
+                                    <span class="star" data-value="3">☆</span>
+                                    <span class="star" data-value="4">☆</span>
+                                    <span class="star" data-value="5">☆</span>
+                                </div>
+                            </td>
+                        `;
+                    }
+                    
                     row.innerHTML = `
+                        ${ratingCell}
                         <td class="table-cell-center">
                             <div class="d-flex flex-column align-items-center">
                                 <span class="badge user-badge">${window.Core.escapeHtml(item.username)}</span>
@@ -303,6 +329,85 @@
             
             // 显示表格容器
             container.style.display = 'block';
+            
+            this.initRatingEvents();
+        }
+
+        /**
+         * 初始化评分事件
+         */
+        initRatingEvents() {
+            const ratingContainers = document.querySelectorAll('#history-data-body .rating-stars');
+            
+            ratingContainers.forEach(container => {
+                const recordId = container.dataset.recordId;
+                const stars = container.querySelectorAll('.star');
+                
+                stars.forEach((star, index) => {
+                    star.addEventListener('mouseenter', () => {
+                        for (let i = 0; i <= index; i++) {
+                            stars[i].textContent = '★';
+                            stars[i].classList.add('hovered');
+                        }
+                        for (let i = index + 1; i < 5; i++) {
+                            stars[i].textContent = '☆';
+                            stars[i].classList.remove('hovered');
+                        }
+                    });
+                    
+                    star.addEventListener('mouseleave', () => {
+                        stars.forEach(s => {
+                            s.textContent = '☆';
+                            s.classList.remove('hovered');
+                        });
+                    });
+                    
+                    star.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const rating = parseInt(star.dataset.value);
+                        this.submitRating(recordId, rating, container);
+                    });
+                });
+            });
+        }
+
+        /**
+         * 提交评分
+         */
+        async submitRating(recordId, rating, container) {
+            try {
+                const response = await fetch('/api/record/rate', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        id: parseInt(recordId),
+                        rating: rating
+                    })
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    const filledStars = '★'.repeat(rating);
+                    const emptyStars = '☆'.repeat(5 - rating);
+                    container.outerHTML = `<span class="rated-stars" title="已评分: ${rating}星">${filledStars}${emptyStars}</span>`;
+                    
+                    if (window.Core && window.Core.showNotification) {
+                        window.Core.showNotification(`评分成功: ${rating} 星`, 'success');
+                    }
+                } else {
+                    if (window.Core && window.Core.showNotification) {
+                        window.Core.showNotification(result.error || '评分失败', 'error');
+                    }
+                }
+            } catch (error) {
+                console.error('提交评分失败:', error);
+                if (window.Core && window.Core.showNotification) {
+                    window.Core.showNotification('评分失败: ' + error.message, 'error');
+                }
+            }
         }
 
         /**
