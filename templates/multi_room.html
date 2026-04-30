@@ -315,12 +315,18 @@
         #export-modal {
             z-index: 10000 !important;
         }
-        #export-modal .modal-backdrop {
+        /* Bootstrap 动态生成的遮罩层 */
+        #export-modal ~ .modal-backdrop,
+        .modal-backdrop.show {
             z-index: 9999 !important;
         }
         /* 防止 waiting-modal 遮挡 */
         #waiting-modal {
             z-index: 9998 !important;
+        }
+        /* 确保模态框内容可点击 */
+        #export-modal .modal-dialog {
+            z-index: 10001 !important;
         }
     </style>
     <div class="modal fade" id="export-modal" tabindex="-1" aria-hidden="true">
@@ -1016,9 +1022,46 @@
         }
         
         // 显示导出模态框
+        let exportModalInstance = null;
+        
         function showExportModal() {
-            const modal = new bootstrap.Modal(document.getElementById('export-modal'));
-            modal.show();
+            // 先清除所有可能存在的遮罩层
+            clearAllBackdrops();
+            
+            // 获取模态框元素
+            const modalElement = document.getElementById('export-modal');
+            
+            // 如果已存在实例，先销毁
+            if (exportModalInstance) {
+                try {
+                    exportModalInstance.hide();
+                    exportModalInstance.dispose();
+                } catch (e) {
+                    // 忽略错误
+                }
+            }
+            
+            // 创建新的模态框实例
+            exportModalInstance = new bootstrap.Modal(modalElement, {
+                backdrop: 'static',  // 点击遮罩不关闭
+                keyboard: true        // 按 ESC 关闭
+            });
+            
+            exportModalInstance.show();
+        }
+        
+        // 清除所有遮罩层
+        function clearAllBackdrops() {
+            // 移除所有 modal-backdrop
+            const backdrops = document.querySelectorAll('.modal-backdrop');
+            backdrops.forEach(backdrop => {
+                backdrop.remove();
+            });
+            
+            // 移除 body 上的 modal-open 类
+            document.body.classList.remove('modal-open');
+            document.body.style.overflow = '';
+            document.body.style.paddingRight = '';
         }
         
         // 执行导出
