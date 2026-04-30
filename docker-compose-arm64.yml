@@ -1,0 +1,53 @@
+services:
+  geqie-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: geqie-monitor-arm64:fast-5
+    container_name: geqie-monitor-1
+    hostname: geqie-monitor-1
+    ports:
+      - "5000:5000"  # Web界面端口
+    volumes:
+      # 数据持久化
+      - ./data:/app/data:rw
+      # 数据库文件持久化
+      - ./geqie_data.db:/app/geqie_data.db:rw
+      # 配置文件（支持热更新）
+      - ./config.yaml:/app/config.yaml:rw
+      # 音频文件映射
+      - ./song:/app/song:rw
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+      - PYTHONUNBUFFERED=1
+      # ARM架构优化参数
+      - PYTHONHASHSEED=random
+      - PYTHONIOENCODING=utf-8
+      # 资源限制参数
+      - OOM_SCORE_ADJ=-500  # 降低OOM killer优先级
+    deploy:
+      resources:
+        limits:
+          cpus: '3.0'  # 限制使用3个CPU核心（共4核）
+          memory: 3G   # 限制使用3GB内存（共4GB）
+        reservations:
+          cpus: '0.5'  # 预留0.5个CPU核心
+          memory: 512M # 预留512MB内存
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s  # ARM设备启动较慢，延长启动时间
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    stdin_open: true
+    tty: true
+
+networks:
+  default:
+    name: geqie-monitor-network-2

@@ -1,0 +1,117 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.pyc
+*.pyo
+
+# 依赖文件（只在构建时使用，不需要打包到镜像）
+# requirements.txt - 需要保留用于构建
+setup.py
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*.swn
+.project
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+*.lnk
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Logs
+*.log
+log/
+
+# 数据库（使用 volume 挂载，不需要在镜像中）
+geqie_data.db
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# 临时文件
+*.tmp
+.cache/
+
+# 构建输出目录
+data/
+1/
+dist/
+build/
+*.egg-info/
+
+# 音乐文件（通过 volume 挂载或外部访问）
+song/
+*.mp3
+*.wav
+*.ogg
+*.m4a
+*.flac
+
+# 配置文件（包含敏感信息，应通过 volume 挂载）
+config.yaml
+config.yml
+config.py
+config.json
+
+# Docker 相关文件（不需要打包到镜像中）
+Dockerfile
+docker-compose.yml
+docker-compose-arm64.yml
+.dockerignore
+*.sh
+
+# 文档文件
+DOCKER_DEPLOY.md
+README*
+README*.md
+LICENSE*
+
+# 脚本文件
+.sh
+*.sh
+build-arm64-fast.sh
+
+# 测试和覆盖率
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# 环境变量文件
+.env
+.env.local
+.env.*.local
+
+# 备份文件
+*.bak
+*.backup
+*~
+
+# 测试和辅助脚本
+check_announcement.py
+config.yaml.example
+insert_test_data.py
+test_filter.py
+restart-daily.sh
+
+# 文档文件（中文说明文档）
+*.md
