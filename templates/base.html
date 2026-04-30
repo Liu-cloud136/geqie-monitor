@@ -41,6 +41,18 @@
                     </div>
                 </div>
                 <div class="d-flex align-items-center gap-1 music-player-controls">
+                    <!-- 播放模式按钮 -->
+                    <button class="btn btn-sm btn-light music-player-btn-light music-mode-btn" id="music-mode-btn" title="播放模式">
+                        <i class="bi bi-repeat"></i>
+                    </button>
+                    <!-- 喜欢按钮 -->
+                    <button class="btn btn-sm btn-light music-player-btn-light music-like-btn" id="music-like-btn" title="添加到喜欢">
+                        <i class="bi bi-heart"></i>
+                    </button>
+                    <!-- 播放列表按钮 -->
+                    <button class="btn btn-sm btn-light music-player-btn-light music-playlist-btn" id="music-playlist-btn" title="播放列表">
+                        <i class="bi bi-list-nested"></i>
+                    </button>
                     <button class="btn btn-sm btn-light music-player-btn-light" id="music-prev-btn">
                         <i class="bi bi-skip-backward"></i>
                     </button>
@@ -56,8 +68,74 @@
                 </div>
             </div>
 
+            <!-- 第二行：进度条和时间 -->
+            <div class="music-player-progress-bar d-none" id="music-progress-bar">
+                <div class="music-progress-container">
+                    <div class="music-progress-bar" id="music-progress">
+                        <div class="music-progress-fill" id="music-progress-fill"></div>
+                    </div>
+                    <div class="music-time-info">
+                        <span id="music-current-time">0:00</span> / <span id="music-total-time">0:00</span>
+                    </div>
+                </div>
+            </div>
         </div>
 
+        <!-- 播放列表面板 -->
+        <div class="music-playlist-panel" id="music-playlist-panel" style="display: none;">
+            <!-- 播放列表标签页 -->
+            <div class="music-playlist-tabs">
+                <button class="music-playlist-tab active" data-tab="all">全部</button>
+                <button class="music-playlist-tab" data-tab="favorite">我喜欢</button>
+                <button class="music-playlist-tab" data-tab="import">导入歌单</button>
+            </div>
+
+            <!-- 全部歌曲列表 -->
+            <div class="music-playlist-content active" id="playlist-all">
+                <div class="music-playlist-header">
+                    <span>播放列表</span>
+                    <span id="music-list-count">0 首</span>
+                </div>
+                <div class="music-playlist-list" id="music-playlist">
+                    <!-- 动态生成歌曲列表 -->
+                </div>
+            </div>
+
+            <!-- 我喜欢的歌曲列表 -->
+            <div class="music-playlist-content" id="playlist-favorite">
+                <div class="music-playlist-header">
+                    <span><i class="bi bi-heart-fill me-1"></i>我喜欢</span>
+                    <span id="music-favorite-count">0 首</span>
+                </div>
+                <div class="music-playlist-list" id="music-favorite-list">
+                    <!-- 动态生成喜欢的歌曲列表 -->
+                </div>
+            </div>
+
+            <!-- 导入歌单 -->
+            <div class="music-playlist-content" id="playlist-import">
+                <div class="music-playlist-header">
+                    <span>导入歌单</span>
+                </div>
+                <div class="music-import-section">
+                    <div class="music-import-platforms">
+                        <button class="music-import-btn" data-platform="qqmusic">
+                            <i class="bi bi-music-note-beamed"></i> QQ音乐
+                        </button>
+                        <button class="music-import-btn" data-platform="netease">
+                            <i class="bi bi-cloud-music"></i> 网易云音乐
+                        </button>
+                    </div>
+                    <div class="music-import-input">
+                        <input type="text" id="music-import-url" placeholder="请输入歌单链接或ID">
+                        <button class="music-import-submit" id="music-import-submit">导入</button>
+                    </div>
+                    <div class="music-import-result" id="music-import-result" style="display: none;">
+                        <!-- 导入结果显示 -->
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- 留言板组件 -->
@@ -96,6 +174,46 @@
         </div>
     </div>
 
+    <!-- 独立在线聊天室组件 -->
+    <div id="live-chat-box" class="live-chat-container">
+        <div class="live-chat-toggle" id="live-chat-toggle">
+            <i class="bi bi-chat-dots-fill"></i>
+            <span class="live-chat-online-badge" id="live-chat-online-count">0</span>
+        </div>
+        <div class="live-chat-main" id="live-chat-main">
+            <div class="live-chat-header">
+                <div class="d-flex justify-content-between align-items-center w-100">
+                    <h6><i class="bi bi-chat-dots-fill me-2"></i>在线聊天室</h6>
+                    <div class="d-flex gap-2 align-items-center">
+                        <span class="live-chat-online-info">
+                            <i class="bi bi-people-fill me-1"></i>
+                            在线: <span id="live-chat-online-count-display">0</span>
+                        </span>
+                        <button class="live-chat-admin-btn" id="live-chat-admin-login" title="管理员登录">
+                            <i class="bi bi-shield-lock"></i>
+                        </button>
+                        <button class="live-chat-close" id="live-chat-close">
+                            <i class="bi bi-dash-lg"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <div class="live-chat-messages" id="live-chat-messages">
+                <div class="live-chat-welcome">
+                    <i class="bi bi-chat-dots"></i>
+                    <p>欢迎来到在线聊天室！</p>
+                    <small>用户名自动生成，支持实时聊天</small>
+                </div>
+            </div>
+            <div class="live-chat-input-area">
+                <input type="text" id="live-chat-input" placeholder="输入消息..." maxlength="500">
+                <button id="live-chat-send">
+                    <i class="bi bi-send-fill"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- 第三方库（本地化，延迟加载） -->
     <script src="{{ url_for('static', filename='vendor/bootstrap/bootstrap.bundle.min.js') | static_hashed }}" defer></script>
     <script src="{{ url_for('static', filename='vendor/chartjs/chart.min.js') | static_hashed }}" defer></script>
@@ -119,6 +237,9 @@
     <script src="{{ url_for('static', filename='js/app-controller.js') | static_hashed }}" defer></script>
     <script src="{{ url_for('static', filename='js/music-player.js') | static_hashed }}" defer></script>
     <script src="{{ url_for('static', filename='js/chat-manager.js') | static_hashed }}" defer></script>
+
+    <!-- 独立在线聊天室模块 -->
+    <script src="{{ url_for('static', filename='js/live-chatroom-manager.js') | static_hashed }}" defer></script>
 
     <script defer>
         // 主播信息缓存
@@ -196,6 +317,11 @@
             // 初始化聊天管理器
             if (typeof ChatManager !== 'undefined') {
                 setTimeout(() => ChatManager.init(), 600);
+            }
+
+            // 初始化独立在线聊天室
+            if (typeof LiveChatroomManager !== 'undefined') {
+                setTimeout(() => LiveChatroomManager.init(), 700);
             }
 
             // 延迟初始化并发管理器（WebSocket），让首屏先完成
