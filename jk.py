@@ -43,6 +43,9 @@ from data_manager import data_manager
 # 导入独立的在线聊天室模块
 import live_chatroom
 
+# 导入弹幕分析模块
+from danmaku_analyzer import get_danmaku_analyzer, DanmakuAnalyzer, SentimentType
+
 from flask import Flask, render_template, jsonify, Response, send_file, send_from_directory, session, request
 import flask
 from flask_compress import Compress
@@ -932,6 +935,20 @@ def index():
 def queue_demo():
     """并发队列测试页面"""
     return render_template('queue_demo.html')
+
+
+@app.route('/analysis')
+def danmaku_analysis():
+    """弹幕分析页面"""
+    room_info = get_live_room_info(use_cache=True)
+    streamer_info = {
+        'room_title': room_info.get('room_title', '未知直播间'),
+        'room_id': room_info.get('room_id', get_config("bilibili", "room_id", default=22391541))
+    }
+    current_date = datetime.now(get_china_tz()).strftime('%Y-%m-%d')
+    return render_template('danmaku_analysis.html',
+                          streamer_info=streamer_info,
+                          current_date=current_date)
 
 
 @app.route('/api/today')
@@ -2095,6 +2112,173 @@ def download_song(platform: str, song_id: str, save_path: str) -> bool:
     # 3. 保存到save_path
     
     return False
+
+
+# ============================================================================
+# 弹幕分析API
+# ============================================================================
+
+@app.route('/api/danmaku/analysis/realtime')
+@api_error_handler
+def get_danmaku_realtime_analysis():
+    """获取弹幕实时分析概览"""
+    danmaku_analyzer = get_danmaku_analyzer()
+    stats = danmaku_analyzer.get_realtime_stats()
+    
+    return jsonify({
+        'success': True,
+        'data': stats
+    })
+
+
+@app.route('/api/danmaku/analysis/sentiment')
+@api_error_handler
+def get_danmaku_sentiment_analysis():
+    """获取情感分析统计"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    sentiment_stats = danmaku_analyzer.get_sentiment_stats(time_window=time_window)
+    
+    return jsonify({
+        'success': True,
+        'data': sentiment_stats
+    })
+
+
+@app.route('/api/danmaku/analysis/wordcloud')
+@api_error_handler
+def get_danmaku_wordcloud():
+    """获取词云数据"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    max_words = request.args.get('max_words', 100, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    wordcloud_data = danmaku_analyzer.generate_wordcloud_data(
+        time_window=time_window,
+        max_words=max_words
+    )
+    
+    return jsonify({
+        'success': True,
+        'data': wordcloud_data
+    })
+
+
+@app.route('/api/danmaku/analysis/hot_topics')
+@api_error_handler
+def get_danmaku_hot_topics():
+    """获取热门话题"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    top_n = request.args.get('top_n', 10, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    hot_topics = danmaku_analyzer.get_hot_topics(
+        time_window=time_window,
+        top_n=top_n
+    )
+    
+    result = []
+    for topic in hot_topics:
+        result.append({
+            'keyword': topic.keyword,
+            'count': topic.count,
+            'trend_score': topic.trend_score,
+            'related_danmaku': topic.related_danmaku
+        })
+    
+    return jsonify({
+        'success': True,
+        'data': result
+    })
+
+
+@app.route('/api/danmaku/analysis/duplicates')
+@api_error_handler
+def get_danmaku_duplicates():
+    """获取重复弹幕统计"""
+    top_n = request.args.get('top_n', 20, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    duplicate_stats = danmaku_analyzer.get_duplicate_stats(top_n=top_n)
+    
+    return jsonify({
+        'success': True,
+        'data': duplicate_stats
+    })
+
+
+@app.route('/api/danmaku/analysis/active_users')
+@api_error_handler
+def get_danmaku_active_users():
+    """获取活跃用户统计"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    top_n = request.args.get('top_n', 20, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    active_users = danmaku_analyzer.get_active_users(
+        time_window=time_window,
+        top_n=top_n
+    )
+    
+    return jsonify({
+        'success': True,
+        'data': active_users
+    })
+
+
+@app.route('/api/danmaku/analysis/suspicious_users')
+@api_error_handler
+def get_danmaku_suspicious_users():
+    """获取可疑用户（潜在带节奏者）"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    suspicious_users = danmaku_analyzer.get_suspicious_users(time_window=time_window)
+    
+    return jsonify({
+        'success': True,
+        'data': suspicious_users
+    })
+
+
+@app.route('/api/danmaku/analysis/word_frequency')
+@api_error_handler
+def get_danmaku_word_frequency():
+    """获取词频统计"""
+    time_window = request.args.get('time_window', 3600, type=int)
+    top_n = request.args.get('top_n', 100, type=int)
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    word_freq = danmaku_analyzer.get_word_frequency(
+        time_window=time_window if time_window > 0 else None,
+        top_n=top_n
+    )
+    
+    return jsonify({
+        'success': True,
+        'data': [{'word': w, 'count': c} for w, c in word_freq.items()]
+    })
+
+
+@app.route('/api/danmaku/analysis/clear', methods=['POST'])
+@api_error_handler
+def clear_danmaku_analysis():
+    """清空弹幕分析历史数据（需要管理员密码）"""
+    data = request.json
+    password = data.get('password') if data else None
+    
+    admin_password = get_config("app", "admin_password")
+    if not password or password != admin_password:
+        raise AuthenticationError('密码错误', error_code='INVALID_PASSWORD')
+    
+    danmaku_analyzer = get_danmaku_analyzer()
+    danmaku_analyzer.clear_history()
+    
+    return jsonify({
+        'success': True,
+        'message': '弹幕分析历史数据已清空'
+    })
 
 
 # WebSocket事件处理器
@@ -3455,8 +3639,51 @@ class BilibiliDanmakuMonitor:
             message_content = info[1]  # 弹幕内容
             user_info = info[2]  # 用户信息
             user_name = user_info[1]  # 用户名
+            timestamp = get_china_timestamp()
             
             self.total_danmaku += 1
+            
+            # 弹幕分析 - 对所有弹幕进行分析
+            danmaku_analyzer = get_danmaku_analyzer()
+            analysis = danmaku_analyzer.analyze_danmaku(
+                username=user_name,
+                content=message_content,
+                timestamp=timestamp,
+                room_id=self.room_id
+            )
+            
+            # 构建分析事件数据
+            analysis_event_data = {
+                'danmaku_id': analysis.danmaku_id,
+                'username': analysis.username,
+                'content': analysis.content,
+                'timestamp': analysis.timestamp,
+                'sentiment_score': analysis.sentiment_score,
+                'sentiment_type': analysis.sentiment_type.value,
+                'keywords': analysis.keywords,
+                'word_count': analysis.word_count,
+                'is_duplicate': analysis.is_duplicate,
+                'duplicate_count': analysis.duplicate_count,
+                'duplicate_group_id': analysis.duplicate_group_id,
+                'is_suspicious': analysis.is_suspicious,
+                'suspicious_reason': analysis.suspicious_reason
+            }
+            
+            # 广播弹幕分析事件
+            broadcast_event('danmaku_analysis', analysis_event_data)
+            
+            # 如果是可疑行为，记录日志并广播警告事件
+            if analysis.is_suspicious:
+                logging.warning(f"⚠️ 检测到可疑弹幕行为: 用户{user_name} - 原因: {analysis.suspicious_reason}")
+                suspicious_event_data = {
+                    'username': user_name,
+                    'content': message_content,
+                    'reason': analysis.suspicious_reason,
+                    'timestamp': timestamp,
+                    'sentiment_score': analysis.sentiment_score,
+                    'duplicate_count': analysis.duplicate_count
+                }
+                broadcast_event('suspicious_behavior', suspicious_event_data)
             
             # 使用包含匹配检查是否包含目标关键词
             if self.keyword_matcher.contains_keyword(message_content):
