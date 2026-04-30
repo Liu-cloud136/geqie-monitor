@@ -55,3 +55,26 @@ monitor:
   max_reconnect_attempts: 10  # 最大重连尝试次数
   reconnect_delay: 30  # 重连延迟（秒）
   heartbeat_timeout: 300  # 心跳超时时间（秒）
+
+# 在线聊天室配置
+chat:
+  enable: true  # 是否启用聊天室功能
+  max_messages: 100  # 最大历史消息数
+  max_message_length: 500  # 单条消息最大长度
+  max_username_length: 20  # 用户名最大长度
+
+  # 随机用户名生成配置
+  username:
+    adjectives: ["快乐", "开心", "可爱", "聪明", "勇敢", "温柔", "活泼", "机智", "帅气", "美丽"]
+    nouns: ["鸽子", "小鸟", "猫咪", "狗狗", "兔子", "熊猫", "老虎", "狮子", "海豚", "企鹅"]
+
+  # 敏感词过滤配置
+  filter:
+    enable: true  # 是否启用敏感词过滤
+    sensitive_words: ["敏感词1", "敏感词2", "敏感词3"]  # 敏感词列表
+    filter_action: "replace"  # 过滤动作：replace=替换为*, reject=直接拒绝, warn=警告并替换
+
+  # 禁言功能配置
+  mute:
+    enable: true  # 是否启用禁言功能
+    mute_duration: 3600  # 默认禁言时长（秒），默认1小时
